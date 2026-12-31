@@ -174,7 +174,7 @@ export class GameStore {
       if (player.id === viewerPlayerId) {
         lastLocation = player.lastLocation ? { ...player.lastLocation } : null;
       } else if (player.role === 'fugitive') {
-        // STRICT PRIVACY: Hunters NEVER see fugitive live coordinates
+        // STRICT PRIVACY: Hunters and other separate fugitives NEVER see this fugitive's live coordinates
         lastLocation = null;
       } else if (player.role === 'hunter') {
         if (!viewerIsFugitive || room.settings.showHuntersToFugitive) {
@@ -188,12 +188,13 @@ export class GameStore {
         role: player.role,
         isHost: player.isHost,
         isConnected: player.isConnected,
+        isCaught: Boolean(player.isCaught),
         lastLocation,
       };
     });
 
-    const fugitiveLiveLocation = viewerIsFugitive && fugitivePlayer?.lastLocation
-      ? { ...fugitivePlayer.lastLocation }
+    const fugitiveLiveLocation = viewerIsFugitive && viewer?.lastLocation
+      ? { ...viewer.lastLocation }
       : null;
 
     const state = {
@@ -261,16 +262,18 @@ export class GameStore {
     }
   }
 
-  emitPing(room, nowMs, isManual = false) {
-    const fugitive = room.players.find((p) => p.role === 'fugitive');
-    if (!fugitive || !fugitive.lastLocation) {
+  emitPingForFugitive(room, fugitive, nowMs, isManual = false, triggerChallenge = false) {
+    if (!fugitive || fugitive.role !== 'fugitive' || fugitive.isCaught || !fugitive.lastLocation) {
       return null;
     }
 
-    const index = room.pings.length + 1;
+    const totalFugitives = room.players.filter((p) => p.role === 'fugitive').length;
+    const index = room.pings.filter((p) => p.playerId === fugitive.id).length + 1;
     const ping = {
       id: randomUUID(),
       index,
+      playerId: fugitive.id,
+      playerName: fugitive.name,
       coordinate: {
         latitude: fugitive.lastLocation.latitude,
         longitude: fugitive.lastLocation.longitude,
@@ -282,12 +285,33 @@ export class GameStore {
     };
 
     room.pings.push(ping);
-    const label = isManual ? `Handmatige GPS-ping #${index} verzonden.` : `Nieuwe GPS-ping #${index} ontvangen!`;
+    const nameSuffix = totalFugitives > 1 ? ` van ${fugitive.name}` : '';
+    const label = isManual
+      ? `Handmatige GPS-ping #${index}${nameSuffix} verzonden.`
+      : `Nieuwe GPS-ping #${index}${nameSuffix} ontvangen!`;
     appendEvent(room, 'ping', label, nowMs);
-    if (room.settings.randomChallengesEnabled && room.phase === 'hunting') {
+    if (triggerChallenge && room.settings.randomChallengesEnabled && room.phase === 'hunting') {
       this.issueRandomChallenge(room, nowMs);
     }
     return ping;
+  }
+
+  emitRoundPings(room, nowMs, isManual = false) {
+    const activeFugitives = room.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+    const emitted = [];
+    for (const fugitive of activeFugitives) {
+      const ping = this.emitPingForFugitive(room, fugitive, nowMs, isManual, false);
+      if (ping) emitted.push(ping);
+    }
+    if (emitted.length > 0 && room.settings.randomChallengesEnabled && room.phase === 'hunting') {
+      this.issueRandomChallenge(room, nowMs);
+    }
+    return emitted;
+  }
+
+  emitPing(room, nowMs, isManual = false) {
+    const emitted = this.emitRoundPings(room, nowMs, isManual);
+    return emitted[0] || null;
   }
 
   issueRandomChallenge(room, nowMs = this.nowFn()) {
@@ -415,6 +439,7 @@ export class GameStore {
       role: 'hunter',
       isHost: true,
       isConnected: true,
+      isCaught: false,
       lastLocation: null,
     };
 
@@ -499,6 +524,7 @@ export class GameStore {
       role: hasFugitive ? 'hunter' : 'fugitive',
       isHost: false,
       isConnected: true,
+      isCaught: false,
       lastLocation: null,
     };
 
@@ -566,15 +592,8 @@ export class GameStore {
       return;
     }
 
-    if (role === 'fugitive') {
-      for (const p of room.players) {
-        if (p.id !== target.id && p.role === 'fugitive') {
-          p.role = 'hunter';
-        }
-      }
-    }
-
     target.role = role;
+    target.isCaught = false;
     room.lastActivityAt = nowMs;
     appendEvent(
       room,
@@ -608,6 +627,9 @@ export class GameStore {
       return;
     }
 
+    for (const p of room.players) {
+      p.isCaught = false;
+    }
     room.pings = [];
     room.pendingCatch = null;
     room.activeChallenge = null;
@@ -623,12 +645,17 @@ export class GameStore {
       room.phase = 'headStart';
       room.headStartEndsAt = nowMs + room.settings.headStartSeconds * 1000;
       room.nextPingAt = room.headStartEndsAt;
-      appendEvent(room, 'phaseChanged', 'Jachtseizoen gestart! De vluchteling heeft voorsprong.', nowMs);
+      const headMsg = fugitives.length > 1
+        ? 'Jachtseizoen gestart! De vluchtelingen hebben voorsprong.'
+        : 'Jachtseizoen gestart! De vluchteling heeft voorsprong.';
+      appendEvent(room, 'phaseChanged', headMsg, nowMs);
       this.broadcastAlert(
         room,
         makeAlert(
           'Jachtseizoen gestart!',
-          `De vluchteling heeft ${formatDurationDutch(room.settings.headStartSeconds)} voorsprong.`,
+          fugitives.length > 1
+            ? `De vluchtelingen hebben ${formatDurationDutch(room.settings.headStartSeconds)} voorsprong.`
+            : `De vluchteling heeft ${formatDurationDutch(room.settings.headStartSeconds)} voorsprong.`,
           'info',
           nowMs,
         ),
@@ -636,14 +663,16 @@ export class GameStore {
     } else {
       room.phase = 'hunting';
       room.headStartEndsAt = nowMs;
-      const firstPing = this.emitPing(room, nowMs, false);
+      const emitted = this.emitRoundPings(room, nowMs, false);
       room.nextPingAt = nowMs + room.settings.pingIntervalSeconds * 1000;
       appendEvent(room, 'phaseChanged', 'De jacht is direct geopend!', nowMs);
       this.broadcastAlert(
         room,
         makeAlert(
           'De jacht is geopend!',
-          firstPing ? 'Eerste GPS-ping is direct verzonden.' : 'Wachten op GPS-locatie van de vluchteling.',
+          emitted.length > 0
+            ? (emitted.length > 1 ? `${emitted.length} eerste GPS-pings zijn direct verzonden.` : 'Eerste GPS-ping is direct verzonden.')
+            : 'Wachten op GPS-locatie van de vluchteling.',
           'warning',
           nowMs,
         ),
@@ -675,13 +704,15 @@ export class GameStore {
     };
 
     if (player.role === 'fugitive') {
-      // Late GPS fix recovery: if hunting started without any ping yet, emit Ping #1 immediately.
-      if (room.phase === 'hunting' && room.pings.length === 0) {
-        const firstPing = this.emitPing(room, nowMs, false);
+      // Late GPS fix recovery: if hunting started without any ping for THIS fugitive yet, emit Ping #1 immediately.
+      if (room.phase === 'hunting' && !player.isCaught && !room.pings.some((p) => p.playerId === player.id)) {
+        const firstPing = this.emitPingForFugitive(room, player, nowMs, false, true);
         if (firstPing) {
+          const totalFugitives = room.players.filter((p) => p.role === 'fugitive').length;
+          const pingLabel = totalFugitives > 1 ? `Ping #${firstPing.index} van ${player.name}` : `Ping #${firstPing.index} van de vluchteling`;
           this.broadcastAlert(
             room,
-            makeAlert('Eerste GPS-ping ontvangen!', `Ping #${firstPing.index} van de vluchteling staat nu op de kaart.`, 'warning', nowMs),
+            makeAlert('Eerste GPS-ping ontvangen!', `${pingLabel} staat nu op de kaart.`, 'warning', nowMs),
           );
           this.broadcastState(room);
           return;
@@ -723,16 +754,42 @@ export class GameStore {
       return;
     }
 
-    const ping = this.emitPing(room, nowMs, true);
-    if (!ping) {
-      this.sendError(conn, 'Nog geen GPS-locatie van de vluchteling bekend.');
+    if (player.role === 'fugitive') {
+      if (player.isCaught) {
+        this.sendError(conn, 'Je bent al gepakt.');
+        return;
+      }
+      const ping = this.emitPingForFugitive(room, player, nowMs, true, true);
+      if (!ping) {
+        this.sendError(conn, 'Nog geen GPS-locatie bekend.');
+        return;
+      }
+      room.lastActivityAt = nowMs;
+      const totalFugitives = room.players.filter((p) => p.role === 'fugitive').length;
+      const label = totalFugitives > 1 ? `Ping #${ping.index} van ${player.name}` : `Ping #${ping.index}`;
+      this.broadcastAlert(
+        room,
+        makeAlert('Handmatige GPS-ping!', `${label} staat nu op de kaart.`, 'warning', nowMs),
+      );
+      this.broadcastState(room);
+      return;
+    }
+
+    const emitted = this.emitRoundPings(room, nowMs, true);
+    if (emitted.length === 0) {
+      this.sendError(conn, 'Nog geen GPS-locatie van de vluchteling(en) bekend.');
       return;
     }
     room.lastActivityAt = nowMs;
 
     this.broadcastAlert(
       room,
-      makeAlert('Handmatige GPS-ping!', `Ping #${ping.index} staat nu op de kaart.`, 'warning', nowMs),
+      makeAlert(
+        'Handmatige GPS-ping!',
+        emitted.length > 1 ? `${emitted.length} GPS-pings staan nu op de kaart.` : `Ping #${emitted[0].index} staat nu op de kaart.`,
+        'warning',
+        nowMs,
+      ),
     );
     this.broadcastState(room);
   }
@@ -802,9 +859,38 @@ export class GameStore {
       ? { latitude: Number(msg.latitude), longitude: Number(msg.longitude) }
       : player.lastLocation;
 
-    const fugitive = room.players.find((p) => p.role === 'fugitive');
-    const distanceMeters = hunterLoc && fugitive?.lastLocation
-      ? Math.round(haversineDistanceMeters(hunterLoc, fugitive.lastLocation))
+    const activeFugitives = room.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+    if (activeFugitives.length === 0) {
+      this.sendError(conn, 'Alle vluchtelingen zijn al gepakt.');
+      return;
+    }
+
+    let targetFugitive = null;
+    if (typeof msg.targetFugitiveId === 'string' && msg.targetFugitiveId.length > 0) {
+      targetFugitive = activeFugitives.find((p) => p.id === msg.targetFugitiveId) || null;
+      if (!targetFugitive) {
+        this.sendError(conn, 'Deze vluchteling is niet actief of al gepakt.');
+        return;
+      }
+    } else if (activeFugitives.length === 1) {
+      targetFugitive = activeFugitives[0];
+    } else if (hunterLoc) {
+      let bestDist = Infinity;
+      for (const f of activeFugitives) {
+        if (!f.lastLocation) continue;
+        const d = haversineDistanceMeters(hunterLoc, f.lastLocation);
+        if (d < bestDist) {
+          bestDist = d;
+          targetFugitive = f;
+        }
+      }
+      if (!targetFugitive) targetFugitive = activeFugitives[0];
+    } else {
+      targetFugitive = activeFugitives[0];
+    }
+
+    const distanceMeters = hunterLoc && targetFugitive?.lastLocation
+      ? Math.round(haversineDistanceMeters(hunterLoc, targetFugitive.lastLocation))
       : null;
 
     const note = typeof msg.note === 'string' && msg.note.trim().length > 0
@@ -815,16 +901,27 @@ export class GameStore {
       id: randomUUID(),
       hunterId: player.id,
       hunterName: player.name,
+      targetFugitiveId: targetFugitive.id,
+      targetFugitiveName: targetFugitive.name,
       requestedAt: nowMs,
       distanceMeters,
       note,
     };
     room.lastActivityAt = nowMs;
 
-    appendEvent(room, 'catchRequested', `${player.name} meldt een vangst! Wachten op bevestiging.`, nowMs);
+    const totalFugitives = room.players.filter((p) => p.role === 'fugitive').length;
+    const targetLabel = totalFugitives > 1 ? ` op ${targetFugitive.name}` : '';
+    appendEvent(room, 'catchRequested', `${player.name} meldt een vangst${targetLabel}! Wachten op bevestiging.`, nowMs);
     this.broadcastAlert(
       room,
-      makeAlert('Vangst gemeld!', `${player.name} zegt je gepakt te hebben. Bevestig of wijs af.`, 'urgent', nowMs),
+      makeAlert(
+        'Vangst gemeld!',
+        totalFugitives > 1
+          ? `${player.name} zegt ${targetFugitive.name} gepakt te hebben. Bevestig of wijs af.`
+          : `${player.name} zegt je gepakt te hebben. Bevestig of wijs af.`,
+        'urgent',
+        nowMs,
+      ),
     );
     this.broadcastState(room);
   }
@@ -840,36 +937,73 @@ export class GameStore {
     }
 
     const forceByHost = msg.forceByHost === true && player.isHost;
-    if (player.role !== 'fugitive' && !forceByHost) {
-      this.sendError(conn, 'Alleen de vluchteling (of de spelleider) kan de vangst beantwoorden.');
+    const isTargetFugitive = player.role === 'fugitive'
+      && (!room.pendingCatch.targetFugitiveId || player.id === room.pendingCatch.targetFugitiveId);
+    if (!isTargetFugitive && !forceByHost) {
+      this.sendError(conn, 'Alleen de getargete vluchteling (of de spelleider) kan de vangst beantwoorden.');
       return;
     }
 
     const accept = msg.accept === true;
     const hunterName = room.pendingCatch.hunterName;
+    const targetId = room.pendingCatch.targetFugitiveId;
+    const targetPlayer = targetId
+      ? room.players.find((p) => p.id === targetId)
+      : room.players.find((p) => p.role === 'fugitive' && !p.isCaught);
+    const targetName = room.pendingCatch.targetFugitiveName || targetPlayer?.name || 'Vluchteling';
+    const totalFugitives = room.players.filter((p) => p.role === 'fugitive').length;
     room.lastActivityAt = nowMs;
 
     if (accept) {
+      if (targetPlayer) targetPlayer.isCaught = true;
       room.pendingCatch = null;
-      room.phase = 'finished';
-      room.winner = 'hunters';
-      room.endReason = 'caught';
-      room.finishedAt = nowMs;
-      appendEvent(
-        room,
-        'caught',
-        forceByHost
-          ? `Vangst geforceerd bevestigd door spelleider (${hunterName}).`
-          : `Vluchteling is gepakt door ${hunterName}!`,
-        nowMs,
-      );
-      this.broadcastAlert(
-        room,
-        makeAlert('GEPAKT!', `De jagers winnen! ${hunterName} heeft de vluchteling gepakt.`, 'success', nowMs),
-      );
+      const remaining = room.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+      if (remaining.length === 0) {
+        room.phase = 'finished';
+        room.winner = 'hunters';
+        room.endReason = 'caught';
+        room.finishedAt = nowMs;
+        appendEvent(
+          room,
+          'caught',
+          forceByHost
+            ? `Vangst geforceerd bevestigd door spelleider (${hunterName} → ${targetName}).`
+            : (totalFugitives > 1 ? `Laatste vluchteling ${targetName} is gepakt door ${hunterName}!` : `Vluchteling is gepakt door ${hunterName}!`),
+          nowMs,
+        );
+        this.broadcastAlert(
+          room,
+          makeAlert(
+            'GEPAKT!',
+            totalFugitives > 1
+              ? `De jagers winnen! Alle vluchtelingen zijn gepakt (laatste: ${targetName}).`
+              : `De jagers winnen! ${hunterName} heeft de vluchteling gepakt.`,
+            'success',
+            nowMs,
+          ),
+        );
+      } else {
+        appendEvent(
+          room,
+          'caught',
+          forceByHost
+            ? `${targetName} geforceerd gepakt door spelleider (${hunterName}). Nog ${remaining.length} over.`
+            : `${targetName} is gepakt door ${hunterName}! Nog ${remaining.length} vluchteling${remaining.length === 1 ? '' : 'en'} over.`,
+          nowMs,
+        );
+        this.broadcastAlert(
+          room,
+          makeAlert(
+            'GEPAKT!',
+            `${targetName} is gepakt door ${hunterName}! Nog ${remaining.length} vluchteling${remaining.length === 1 ? '' : 'en'} over.`,
+            'warning',
+            nowMs,
+          ),
+        );
+      }
     } else {
       room.pendingCatch = null;
-      appendEvent(room, 'catchRejected', 'Vangstmelding afgewezen door de vluchteling. De jacht gaat door!', nowMs);
+      appendEvent(room, 'catchRejected', `Vangstmelding op ${targetName} afgewezen. De jacht gaat door!`, nowMs);
       this.broadcastAlert(
         room,
         makeAlert('Niet gepakt!', 'De vangstmelding is afgewezen. De jacht gaat door!', 'info', nowMs),
@@ -966,7 +1100,7 @@ export class GameStore {
     if (room.phase === 'headStart' && room.headStartEndsAt !== null && nowMs >= room.headStartEndsAt) {
       room.phase = 'hunting';
       changed = true;
-      const firstPing = this.emitPing(room, nowMs, false);
+      const emitted = this.emitRoundPings(room, nowMs, false);
       room.nextPingAt = room.headStartEndsAt + room.settings.pingIntervalSeconds * 1000;
       while (room.nextPingAt <= nowMs) {
         room.nextPingAt += room.settings.pingIntervalSeconds * 1000;
@@ -976,7 +1110,9 @@ export class GameStore {
         room,
         makeAlert(
           'De jacht is geopend!',
-          firstPing ? 'De voorsprong is voorbij! Eerste GPS-ping is zichtbaar.' : 'De voorsprong is voorbij! Wachten op GPS-signaal.',
+          emitted.length > 0
+            ? (emitted.length > 1 ? `De voorsprong is voorbij! ${emitted.length} GPS-pings zijn zichtbaar.` : 'De voorsprong is voorbij! Eerste GPS-ping is zichtbaar.')
+            : 'De voorsprong is voorbij! Wachten op GPS-signaal.',
           'warning',
           nowMs,
         ),
@@ -990,25 +1126,46 @@ export class GameStore {
       room.endReason = 'timeExpired';
       room.finishedAt = nowMs;
       changed = true;
-      appendEvent(room, 'phaseChanged', 'De tijd is om! De vluchteling is ontsnapt!', nowMs);
+      const remaining = room.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+      const multipleLeft = remaining.length > 1;
+      appendEvent(
+        room,
+        'phaseChanged',
+        multipleLeft ? 'De tijd is om! De vluchtelingen zijn ontsnapt!' : 'De tijd is om! De vluchteling is ontsnapt!',
+        nowMs,
+      );
       this.broadcastAlert(
         room,
-        makeAlert('Tijd is om!', 'De vluchteling heeft de jagers voor weten te blijven en wint!', 'success', nowMs),
+        makeAlert(
+          'Tijd is om!',
+          multipleLeft
+            ? `${remaining.length} vluchtelingen zijn uit handen gebleven en winnen!`
+            : 'De vluchteling heeft de jagers voor weten te blijven en wint!',
+          'success',
+          nowMs,
+        ),
       );
     }
 
     if (room.phase === 'hunting' && room.nextPingAt !== null && nowMs >= room.nextPingAt) {
       const intervalMs = room.settings.pingIntervalSeconds * 1000;
-      const ping = this.emitPing(room, nowMs, false);
+      const emitted = this.emitRoundPings(room, nowMs, false);
       room.nextPingAt += intervalMs;
       while (room.nextPingAt <= nowMs) {
         room.nextPingAt += intervalMs;
       }
       changed = true;
-      if (ping) {
+      if (emitted.length > 0) {
         this.broadcastAlert(
           room,
-          makeAlert('Nieuwe GPS-ping ontvangen!', `Ping #${ping.index} van de vluchteling staat op de kaart.`, 'warning', nowMs),
+          makeAlert(
+            'Nieuwe GPS-ping ontvangen!',
+            emitted.length > 1
+              ? `${emitted.length} nieuwe GPS-pings staan op de kaart.`
+              : `Ping #${emitted[0].index} van ${emitted[0].playerName || 'de vluchteling'} staat op de kaart.`,
+            'warning',
+            nowMs,
+          ),
         );
       }
     }

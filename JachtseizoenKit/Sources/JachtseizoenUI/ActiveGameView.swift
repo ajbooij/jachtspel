@@ -31,6 +31,10 @@ public struct ActiveGameView: View {
             VStack(spacing: 10) {
                 topHUD
 
+                if session.fugitives.count > 1 {
+                    fugitivesStrip
+                }
+
                 if viewModel.isSimulationMode {
                     simulationStrip
                 }
@@ -71,8 +75,12 @@ public struct ActiveGameView: View {
         VStack(spacing: 8) {
             HStack(alignment: .center) {
                 RoleBadge(
-                    text: viewModel.localRole.uppercaseLabel,
-                    color: roleColor,
+                    text: (viewModel.localRole == .fugitive && viewModel.localPlayer?.isCaught == true)
+                        ? "GEPAKT"
+                        : viewModel.localRole.uppercaseLabel,
+                    color: (viewModel.localRole == .fugitive && viewModel.localPlayer?.isCaught == true)
+                        ? JachtTheme.alertRed
+                        : roleColor,
                     systemImage: viewModel.localRole == .fugitive ? "figure.run" : "scope"
                 )
 
@@ -317,8 +325,39 @@ public struct ActiveGameView: View {
         )
     }
 
+    private var fugitivesStrip: some View {
+        let freeCount = session.uncaughtFugitives.count
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Text("\(freeCount)/\(session.fugitives.count) vrij")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(JachtTheme.textMuted)
+                ForEach(session.fugitives) { fug in
+                    Text("\(fug.name)\(fug.isCaught ? " ✓" : "")")
+                        .font(.caption2.weight(.bold))
+                        .strikethrough(fug.isCaught)
+                        .foregroundStyle(fug.isCaught ? JachtTheme.textMuted : .white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(JachtTheme.surfaceElevated)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(fug.isCaught ? JachtTheme.stroke : JachtTheme.fugitiveOrange.opacity(0.6), lineWidth: 1))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+        .background(JachtTheme.background.opacity(0.86))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(JachtTheme.stroke, lineWidth: 1))
+    }
+
     private func pendingCatchBanner(_ pending: CatchRequest) -> some View {
-        Button {
+        let isTarget = pending.targetFugitiveId.map { $0 == viewModel.localPlayerId } ?? (viewModel.localRole == .fugitive)
+        let targetSuffix = (pending.targetFugitiveName != nil && session.fugitives.count > 1)
+            ? " (\(pending.targetFugitiveName!))"
+            : ""
+        return Button {
             viewModel.showCatchSheet = true
         } label: {
             HStack(spacing: 12) {
@@ -326,7 +365,7 @@ public struct ActiveGameView: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(viewModel.localRole == .fugitive ? "VANGST GEMELD — BEVESTIG NU" : "VANGSTMELDING OPEN")
+                    Text(isTarget ? "VANGST GEMELD — BEVESTIG NU" : "VANGSTMELDING OPEN\(targetSuffix)")
                         .font(.caption.weight(.black))
                         .tracking(0.8)
                         .foregroundStyle(.white)
@@ -407,7 +446,7 @@ public struct ActiveGameView: View {
                         .shadow(color: JachtTheme.alertRed.opacity(0.45), radius: 8, y: 3)
                     }
                     .buttonStyle(.plain)
-                } else if viewModel.localRole == .fugitive && session.phase == .hunting {
+                } else if viewModel.localRole == .fugitive && viewModel.localPlayer?.isCaught != true && session.phase == .hunting {
                     Button {
                         viewModel.triggerManualPing()
                     } label: {

@@ -95,6 +95,9 @@ public struct PingHistorySheet: View {
                                                 Text(Self.timeFormatter.string(from: ping.timestamp))
                                                     .font(.system(.subheadline, design: .monospaced).weight(.bold))
                                                     .foregroundStyle(.white)
+                                                if session.fugitives.count > 1, let pName = ping.playerName {
+                                                    RoleBadge(text: pName, color: JachtTheme.fugitiveOrange)
+                                                }
                                                 if ping.isManual {
                                                     RoleBadge(text: "HANDMATIG", color: JachtTheme.hunterCyan)
                                                 }

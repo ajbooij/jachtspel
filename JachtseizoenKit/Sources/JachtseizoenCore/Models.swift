@@ -248,7 +248,12 @@ public struct Player: Codable, Sendable, Equatable, Identifiable {
     public var role: PlayerRole
     public var isHost: Bool
     public var isConnected: Bool
+    public var isCaught: Bool
     public var lastLocation: Coordinate?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, role, isHost, isConnected, isCaught, lastLocation
+    }
 
     public init(
         id: String,
@@ -256,6 +261,7 @@ public struct Player: Codable, Sendable, Equatable, Identifiable {
         role: PlayerRole,
         isHost: Bool = false,
         isConnected: Bool = true,
+        isCaught: Bool = false,
         lastLocation: Coordinate? = nil
     ) {
         self.id = id
@@ -263,13 +269,27 @@ public struct Player: Codable, Sendable, Equatable, Identifiable {
         self.role = role
         self.isHost = isHost
         self.isConnected = isConnected
+        self.isCaught = isCaught
         self.lastLocation = lastLocation
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.role = try c.decode(PlayerRole.self, forKey: .role)
+        self.isHost = try c.decode(Bool.self, forKey: .isHost)
+        self.isConnected = try c.decode(Bool.self, forKey: .isConnected)
+        self.isCaught = try c.decodeIfPresent(Bool.self, forKey: .isCaught) ?? false
+        self.lastLocation = try c.decodeIfPresent(Coordinate.self, forKey: .lastLocation)
     }
 }
 
 public struct PingRecord: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var index: Int
+    public var playerId: String?
+    public var playerName: String?
     public var coordinate: Coordinate
     public var timestamp: Date
     public var isManual: Bool
@@ -277,12 +297,16 @@ public struct PingRecord: Codable, Sendable, Equatable, Identifiable {
     public init(
         id: String = UUID().uuidString,
         index: Int,
+        playerId: String? = nil,
+        playerName: String? = nil,
         coordinate: Coordinate,
         timestamp: Date,
         isManual: Bool = false
     ) {
         self.id = id
         self.index = index
+        self.playerId = playerId
+        self.playerName = playerName
         self.coordinate = coordinate
         self.timestamp = timestamp
         self.isManual = isManual
@@ -293,6 +317,8 @@ public struct CatchRequest: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var hunterId: String
     public var hunterName: String
+    public var targetFugitiveId: String?
+    public var targetFugitiveName: String?
     public var requestedAt: Date
     public var distanceMeters: Double?
     public var note: String?
@@ -301,6 +327,8 @@ public struct CatchRequest: Codable, Sendable, Equatable, Identifiable {
         id: String = UUID().uuidString,
         hunterId: String,
         hunterName: String,
+        targetFugitiveId: String? = nil,
+        targetFugitiveName: String? = nil,
         requestedAt: Date,
         distanceMeters: Double? = nil,
         note: String? = nil
@@ -308,6 +336,8 @@ public struct CatchRequest: Codable, Sendable, Equatable, Identifiable {
         self.id = id
         self.hunterId = hunterId
         self.hunterName = hunterName
+        self.targetFugitiveId = targetFugitiveId
+        self.targetFugitiveName = targetFugitiveName
         self.requestedAt = requestedAt
         self.distanceMeters = distanceMeters
         self.note = note
@@ -445,8 +475,16 @@ public struct GameSessionState: Codable, Sendable, Equatable {
         self.finishedAt = finishedAt
     }
 
+    public var fugitives: [Player] {
+        players.filter { $0.role == .fugitive }
+    }
+
+    public var uncaughtFugitives: [Player] {
+        players.filter { $0.role == .fugitive && !$0.isCaught }
+    }
+
     public var fugitive: Player? {
-        players.first(where: { $0.role == .fugitive })
+        uncaughtFugitives.first ?? fugitives.first
     }
 
     public var hunters: [Player] {
@@ -455,6 +493,10 @@ public struct GameSessionState: Codable, Sendable, Equatable {
 
     public var latestPing: PingRecord? {
         pings.last
+    }
+
+    public func latestPing(for playerId: String) -> PingRecord? {
+        pings.last(where: { $0.playerId == playerId })
     }
 
     public func remainingHeadStart(at now: Date) -> TimeInterval {
@@ -473,21 +515,28 @@ public struct GameSessionState: Codable, Sendable, Equatable {
     }
 
     public var totalFugitivePingDistanceMeters: Double {
-        guard pings.count >= 2 else { return 0 }
+        let grouped = Dictionary(grouping: pings, by: { $0.playerId ?? "default" })
         var total = 0.0
-        for idx in 1..<pings.count {
-            total += GeoMath.distanceMeters(from: pings[idx - 1].coordinate, to: pings[idx].coordinate)
+        for group in grouped.values where group.count >= 2 {
+            let sorted = group.sorted { $0.timestamp < $1.timestamp }
+            for idx in 1..<sorted.count {
+                total += GeoMath.distanceMeters(from: sorted[idx - 1].coordinate, to: sorted[idx].coordinate)
+            }
         }
         return total
+    }
+
+    /// Expanding tactical search circle around a ping representing possible travel distance.
+    public func searchRadiusMeters(for ping: PingRecord, at now: Date) -> Double {
+        let elapsed = max(0, now.timeIntervalSince(ping.timestamp))
+        let baseRadius = max(35.0, ping.coordinate.accuracyMeters ?? 25.0)
+        return min(1500.0, baseRadius + elapsed * 1.4)
     }
 
     /// Expanding tactical search circle around the latest ping representing possible travel distance.
     public func searchRadiusMeters(at now: Date) -> Double {
         guard let latestPing else { return max(35.0, Double(settings.catchRadiusMeters)) }
-        let elapsed = max(0, now.timeIntervalSince(latestPing.timestamp))
-        let baseRadius = max(35.0, latestPing.coordinate.accuracyMeters ?? 25.0)
-        // Assume steady urban pace (~1.6 m/s) capped at 1500m to keep map readable
-        return min(1500.0, baseRadius + elapsed * 1.4)
+        return searchRadiusMeters(for: latestPing, at: now)
     }
 
     public func elapsedDuration(at now: Date) -> TimeInterval {

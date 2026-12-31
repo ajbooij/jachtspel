@@ -19,9 +19,10 @@ public struct GameOverView: View {
     }
 
     private var headline: String {
+        let multi = session.fugitives.count > 1
         switch session.endReason {
-        case .caught: return "DE VLUCHTELING IS GEPAKT!"
-        case .timeExpired: return "DE VLUCHTELING IS ONTSNAPT!"
+        case .caught: return multi ? "ALLE VLUCHTELINGEN ZIJN GEPAKT!" : "DE VLUCHTELING IS GEPAKT!"
+        case .timeExpired: return multi ? "DE VLUCHTELINGEN ZIJN ONTSNAPT!" : "DE VLUCHTELING IS ONTSNAPT!"
         case .cancelled, .none: return "SPEL BEËINDIGD"
         }
     }

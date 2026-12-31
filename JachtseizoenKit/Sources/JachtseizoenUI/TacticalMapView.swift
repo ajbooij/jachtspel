@@ -45,32 +45,59 @@ public struct TacticalMapView: View {
         session.players.first(where: { $0.id == localPlayerId })?.role ?? .hunter
     }
 
+    private func fugitiveColor(for playerId: String?) -> Color {
+        let palette: [Color] = [
+            JachtTheme.fugitiveOrange,
+            Color(hex: 0xBF5AF2),
+            JachtTheme.warningAmber,
+            JachtTheme.successGreen,
+            JachtTheme.alertRed,
+            JachtTheme.hunterCyan
+        ]
+        guard let playerId,
+              let idx = session.fugitives.firstIndex(where: { $0.id == playerId }) else {
+            return JachtTheme.fugitiveOrange
+        }
+        return palette[idx % palette.count]
+    }
+
+    private var groupedPings: [(key: String, pings: [PingRecord])] {
+        let dict = Dictionary(grouping: session.pings, by: { $0.playerId ?? "default" })
+        return dict.keys.sorted().map { key in
+            (key: key, pings: (dict[key] ?? []).sorted { $0.timestamp < $1.timestamp })
+        }
+    }
+
     public var body: some View {
         Map(position: $cameraPosition, interactionModes: interactive ? .all : []) {
-            // Dashed route connecting historical pings
-            if session.pings.count >= 2 {
-                MapPolyline(coordinates: session.pings.map { $0.coordinate.clLocationCoordinate })
-                    .stroke(
-                        JachtTheme.fugitiveOrange.opacity(0.82),
-                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round, dash: [8, 6])
+            ForEach(groupedPings, id: \.key) { group in
+                let color = group.key == "default" ? JachtTheme.fugitiveOrange : fugitiveColor(for: group.key)
+                let latest = group.pings.last
+                let fugPlayer = group.key == "default" ? nil : session.players.first(where: { $0.id == group.key })
+
+                if group.pings.count >= 2 {
+                    MapPolyline(coordinates: group.pings.map { $0.coordinate.clLocationCoordinate })
+                        .stroke(
+                            color.opacity(0.82),
+                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round, dash: [8, 6])
+                        )
+                }
+
+                if showsSearchRadius, let latest, session.phase == .hunting, fugPlayer?.isCaught != true {
+                    MapCircle(
+                        center: latest.coordinate.clLocationCoordinate,
+                        radius: session.searchRadiusMeters(for: latest, at: now)
                     )
-            }
+                    .foregroundStyle(color.opacity(0.14))
+                    .stroke(color.opacity(0.6), lineWidth: 1.5)
+                }
 
-            // Dynamic expanding search circle around the latest ping
-            if showsSearchRadius, let latestPing = session.latestPing, session.phase == .hunting {
-                MapCircle(
-                    center: latestPing.coordinate.clLocationCoordinate,
-                    radius: session.searchRadiusMeters(at: now)
-                )
-                .foregroundStyle(JachtTheme.fugitiveOrange.opacity(0.14))
-                .stroke(JachtTheme.fugitiveOrange.opacity(0.6), lineWidth: 1.5)
-            }
-
-            // Ping markers
-            ForEach(session.pings) { ping in
-                let isLatest = ping.id == session.latestPing?.id
-                Annotation("Ping #\(ping.index)", coordinate: ping.coordinate.clLocationCoordinate) {
-                    PingMarkerView(index: ping.index, isLatest: isLatest, pulse: pulse)
+                ForEach(group.pings) { ping in
+                    let isLatest = ping.id == latest?.id
+                    let label = (isLatest && session.fugitives.count > 1) ? ping.playerName : nil
+                    Annotation("Ping #\(ping.index)", coordinate: ping.coordinate.clLocationCoordinate) {
+                        PingMarkerView(index: ping.index, isLatest: isLatest, pulse: pulse, color: color, label: label)
+                    }
                 }
             }
 
@@ -87,7 +114,8 @@ public struct TacticalMapView: View {
             }
 
             // Fugitive's own live marker (ONLY visible to the fugitive themselves!)
-            if localRole == .fugitive, let live = fugitiveLiveLocation ?? session.fugitive?.lastLocation {
+            if localRole == .fugitive,
+               let live = fugitiveLiveLocation ?? session.players.first(where: { $0.id == localPlayerId })?.lastLocation {
                 Annotation("Jij (Vluchteling)", coordinate: live.clLocationCoordinate) {
                     FugitiveSelfMarkerView(pulse: pulse)
                 }
@@ -140,7 +168,8 @@ public struct TacticalMapView: View {
                 center: center,
                 span: MKCoordinateSpan(latitudeDelta: latSpan, longitudeDelta: lonSpan)
             )
-        } else if localRole == .fugitive, let live = fugitiveLiveLocation ?? session.fugitive?.lastLocation {
+        } else if localRole == .fugitive,
+                  let live = fugitiveLiveLocation ?? session.players.first(where: { $0.id == localPlayerId })?.lastLocation {
             region = MKCoordinateRegion(
                 center: live.clLocationCoordinate,
                 span: MKCoordinateSpan(latitudeDelta: 0.016, longitudeDelta: 0.016)
@@ -176,27 +205,41 @@ private struct PingMarkerView: View {
     let index: Int
     let isLatest: Bool
     let pulse: Bool
+    var color: Color = JachtTheme.fugitiveOrange
+    var label: String? = nil
 
     var body: some View {
-        ZStack {
-            if isLatest {
+        VStack(spacing: 2) {
+            ZStack {
+                if isLatest {
+                    Circle()
+                        .fill(color.opacity(0.32))
+                        .frame(width: 48, height: 48)
+                        .scaleEffect(pulse ? 1.28 : 0.88)
+                        .opacity(pulse ? 0.35 : 0.85)
+                }
                 Circle()
-                    .fill(JachtTheme.fugitiveOrange.opacity(0.32))
-                    .frame(width: 48, height: 48)
-                    .scaleEffect(pulse ? 1.28 : 0.88)
-                    .opacity(pulse ? 0.35 : 0.85)
-            }
-            Circle()
-                .fill(isLatest ? JachtTheme.fugitiveOrange : JachtTheme.surfaceElevated)
-                .frame(width: isLatest ? 30 : 24, height: isLatest ? 30 : 24)
-                .overlay(
-                    Circle().stroke(.white, lineWidth: isLatest ? 2.5 : 1.5)
-                )
-                .shadow(color: JachtTheme.fugitiveOrange.opacity(isLatest ? 0.7 : 0.25), radius: 6)
+                    .fill(isLatest ? color : JachtTheme.surfaceElevated)
+                    .frame(width: isLatest ? 30 : 24, height: isLatest ? 30 : 24)
+                    .overlay(
+                        Circle().stroke(isLatest ? .white : color, lineWidth: isLatest ? 2.5 : 1.5)
+                    )
+                    .shadow(color: color.opacity(isLatest ? 0.7 : 0.25), radius: 6)
 
-            Text("\(index)")
-                .font(.system(size: isLatest ? 12 : 10, weight: .black, design: .rounded))
-                .foregroundStyle(.white)
+                Text("\(index)")
+                    .font(.system(size: isLatest ? 12 : 10, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+            if let label, !label.isEmpty {
+                Text(label)
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(JachtTheme.background.opacity(0.86))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(color, lineWidth: 1))
+            }
         }
     }
 }

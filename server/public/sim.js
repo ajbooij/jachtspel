@@ -205,13 +205,13 @@ export function getRuleSections(settings) {
   const sections = [
     {
       title: '1. Doel van het spel',
-      summary: `Eén vluchteling probeert uit handen te blijven van de jagers gedurende ${total}.`,
+      summary: `Eén of meerdere vluchtelingen/teams proberen uit handen te blijven van de jagers gedurende ${total}.`,
       bullets: [
-        'De vluchteling wint als de klok afloopt zonder gepakt te zijn.',
+        'De vluchtelingen winnen als de klok afloopt terwijl minstens één speler/team nog vrij is.',
         settings.catchRadiusMeters === 0
-          ? 'De jagers winnen zodra de vluchteling fysiek wordt aangetikt en bevestigd.'
-          : 'De jagers winnen zodra de vluchteling binnen de vangststraal wordt getikt en bevestigd.',
-        'Werk samen en knip vluchtroutes af.',
+          ? 'De jagers winnen zodra alle vluchtelingen fysiek zijn aangetikt en bevestigd.'
+          : 'De jagers winnen zodra alle vluchtelingen binnen de vangststraal zijn getikt en bevestigd.',
+        'Elke vluchteling/team krijgt een eigen gekleurde GPS-ping met naam op de kaart.',
       ],
     },
     {
@@ -296,20 +296,22 @@ export class LocalSimulatedClient {
     this.routeIndex = 0;
     this.segmentProgress = 0;
     this.fugitiveLoc = { ...UTRECHT_ROUTE[0], timestamp: this.clockMs };
+    this.fugitiveRoutes = new Map();
+    this.fugitiveLocs = new Map();
     this.hunterLocs = new Map();
     this.timerId = null;
     this.aiCatchTimer = null;
 
     const settings = getPresetSettings(presetId);
     const players = [
-      { id: this.localPlayerId, name: playerName, role: localRole, isHost: true, isConnected: true, lastLocation: null },
+      { id: this.localPlayerId, name: playerName, role: localRole, isHost: true, isConnected: true, isCaught: false, lastLocation: null },
     ];
     if (localRole === 'hunter') {
-      players.push({ id: 'ai-fugitive', name: 'Max (Vluchteling)', role: 'fugitive', isHost: false, isConnected: true, lastLocation: null });
-      players.push({ id: 'ai-hunter-1', name: 'Sanne (AI)', role: 'hunter', isHost: false, isConnected: true, lastLocation: null });
+      players.push({ id: 'ai-fugitive', name: 'Max (Vluchteling)', role: 'fugitive', isHost: false, isConnected: true, isCaught: false, lastLocation: null });
+      players.push({ id: 'ai-hunter-1', name: 'Sanne (AI)', role: 'hunter', isHost: false, isConnected: true, isCaught: false, lastLocation: null });
     } else {
-      players.push({ id: 'ai-hunter-1', name: 'Sanne (AI)', role: 'hunter', isHost: false, isConnected: true, lastLocation: null });
-      players.push({ id: 'ai-hunter-2', name: 'Daan (AI)', role: 'hunter', isHost: false, isConnected: true, lastLocation: null });
+      players.push({ id: 'ai-hunter-1', name: 'Sanne (AI)', role: 'hunter', isHost: false, isConnected: true, isCaught: false, lastLocation: null });
+      players.push({ id: 'ai-hunter-2', name: 'Daan (AI)', role: 'hunter', isHost: false, isConnected: true, isCaught: false, lastLocation: null });
     }
 
     this.usedChallengeIndices = [];
@@ -372,12 +374,8 @@ export class LocalSimulatedClient {
         if (this.state.phase !== 'lobby') return;
         const target = this.state.players.find((p) => p.id === msg.targetPlayerId);
         if (!target) return;
-        if (msg.role === 'fugitive') {
-          for (const p of this.state.players) {
-            if (p.id !== target.id && p.role === 'fugitive') p.role = 'hunter';
-          }
-        }
         target.role = msg.role;
+        target.isCaught = false;
         this.localRole = this.state.players.find((p) => p.id === this.localPlayerId)?.role || 'hunter';
         this._setupPositions();
         this._emitEvent('system', `${target.name} is nu ${msg.role === 'fugitive' ? 'Vluchteling' : 'Jager'}.`);
@@ -388,6 +386,7 @@ export class LocalSimulatedClient {
         const hasFug = this.state.players.some((p) => p.role === 'fugitive');
         const hasHunt = this.state.players.some((p) => p.role === 'hunter');
         if (!hasFug || !hasHunt) return;
+        for (const p of this.state.players) p.isCaught = false;
         this._setupPositions();
         this.state.pings = [];
         this.state.pendingCatch = null;
@@ -445,26 +444,31 @@ export class LocalSimulatedClient {
         if (this.state.phase !== 'hunting' || this.state.pendingCatch) return;
         const local = this.state.players.find((p) => p.id === this.localPlayerId);
         if (!local || local.role !== 'hunter') return;
+        const activeFugs = this.state.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+        if (activeFugs.length === 0) return;
+        const target = (msg.targetFugitiveId && activeFugs.find((p) => p.id === msg.targetFugitiveId)) || activeFugs[0];
+        const fLoc = this.fugitiveLocs.get(target.id) || this.fugitiveLoc;
         const hLoc = this.hunterLocs.get(local.id) || local.lastLocation;
-        const dist = hLoc ? Math.round(geoDistanceMeters(hLoc, this.fugitiveLoc)) : null;
+        const dist = hLoc ? Math.round(geoDistanceMeters(hLoc, fLoc)) : null;
         this.state.pendingCatch = {
           id: uid(),
           hunterId: local.id,
           hunterName: local.name,
+          targetFugitiveId: target.id,
+          targetFugitiveName: target.name,
           requestedAt: this.clockMs,
           distanceMeters: dist,
           note: (msg.note || '').trim() || null,
         };
-        this._emitEvent('catchRequested', `${local.name} meldt een vangst!`);
-        this._emitAlert('Vangst gemeld!', `${local.name} wacht op bevestiging van de vluchteling.`, 'urgent');
+        this._emitEvent('catchRequested', `${local.name} meldt een vangst op ${target.name}!`);
+        this._emitAlert('Vangst gemeld!', `${local.name} wacht op bevestiging van ${target.name}.`, 'urgent');
         this._emitState();
 
-        const fug = this.state.players.find((p) => p.role === 'fugitive');
-        if (fug && fug.id.startsWith('ai-')) {
+        if (target.id.startsWith('ai-')) {
           const accept = dist === null || dist <= Math.max(this.state.settings.catchRadiusMeters, 300) || Boolean(msg.note);
           this.aiCatchTimer = setTimeout(() => {
             if (!this.state.pendingCatch) return;
-            this._resolveCatch(accept, fug.id, false);
+            this._resolveCatch(accept, target.id, false);
           }, 1500);
         }
         break;
@@ -506,14 +510,18 @@ export class LocalSimulatedClient {
     }
 
     const aiHunter = this.state.players.find((p) => p.role === 'hunter');
-    if (aiHunter && !this.state.pendingCatch) {
-      const near = { ...geoMove(this.fugitiveLoc, 45, 18), timestamp: this.clockMs };
+    const target = this.state.players.find((p) => p.id === this.localPlayerId && p.role === 'fugitive' && !p.isCaught);
+    if (aiHunter && target && !this.state.pendingCatch) {
+      const fLoc = this.fugitiveLocs.get(target.id) || this.fugitiveLoc;
+      const near = { ...geoMove(fLoc, 45, 18), timestamp: this.clockMs };
       this.hunterLocs.set(aiHunter.id, near);
       aiHunter.lastLocation = near;
       this.state.pendingCatch = {
         id: uid(),
         hunterId: aiHunter.id,
         hunterName: aiHunter.name,
+        targetFugitiveId: target.id,
+        targetFugitiveName: target.name,
         requestedAt: this.clockMs,
         distanceMeters: 18,
         note: 'Gepakt op de Gracht!',
@@ -528,14 +536,26 @@ export class LocalSimulatedClient {
     this.routeIndex = 0;
     this.segmentProgress = 0;
     this.fugitiveLoc = { ...UTRECHT_ROUTE[0], timestamp: this.clockMs };
+    this.fugitiveRoutes.clear();
+    this.fugitiveLocs.clear();
     this.hunterLocs.clear();
     const offsets = [[-0.0005, -0.0006], [0.0004, -0.0008], [-0.0003, 0.0005]];
-    let idx = 0;
+    let hunterIdx = 0;
+    let fugIdx = 0;
     for (const p of this.state.players) {
       if (p.role === 'fugitive') {
-        p.lastLocation = { ...this.fugitiveLoc };
+        const startRouteIdx = (fugIdx * 4) % UTRECHT_ROUTE.length;
+        this.fugitiveRoutes.set(p.id, { routeIndex: startRouteIdx, segmentProgress: 0 });
+        const fLoc = { ...UTRECHT_ROUTE[startRouteIdx], timestamp: this.clockMs };
+        this.fugitiveLocs.set(p.id, fLoc);
+        p.lastLocation = { ...fLoc };
+        if (fugIdx === 0) {
+          this.routeIndex = startRouteIdx;
+          this.fugitiveLoc = { ...fLoc };
+        }
+        fugIdx += 1;
       } else {
-        const off = offsets[idx % offsets.length];
+        const off = offsets[hunterIdx % offsets.length];
         const loc = {
           latitude: UTRECHT_ROUTE[0].latitude + off[0],
           longitude: UTRECHT_ROUTE[0].longitude + off[1],
@@ -544,7 +564,7 @@ export class LocalSimulatedClient {
         };
         this.hunterLocs.set(p.id, loc);
         p.lastLocation = loc;
-        idx += 1;
+        hunterIdx += 1;
       }
     }
   }
@@ -563,8 +583,12 @@ export class LocalSimulatedClient {
     this.clockMs += delta * 1000;
 
     this._advanceFugitive(delta);
-    const fug = this.state.players.find((p) => p.role === 'fugitive');
-    if (fug) fug.lastLocation = { ...this.fugitiveLoc };
+    for (const p of this.state.players) {
+      if (p.role === 'fugitive') {
+        const loc = this.fugitiveLocs.get(p.id);
+        if (loc) p.lastLocation = { ...loc };
+      }
+    }
 
     if (this.state.phase === 'hunting') {
       this._advanceHunters(delta);
@@ -606,26 +630,39 @@ export class LocalSimulatedClient {
   }
 
   _advanceFugitive(deltaSeconds) {
-    let remaining = 2.6 * deltaSeconds;
     const route = UTRECHT_ROUTE;
-    while (remaining > 0) {
-      const cur = route[this.routeIndex];
-      const nextIdx = (this.routeIndex + 1) % route.length;
-      const nxt = route[nextIdx];
-      const segLen = Math.max(1, geoDistanceMeters(cur, nxt));
-      const leftInSeg = segLen * (1 - this.segmentProgress);
-      if (remaining < leftInSeg) {
-        this.segmentProgress += remaining / segLen;
-        remaining = 0;
-      } else {
-        remaining -= leftInSeg;
-        this.routeIndex = nextIdx;
-        this.segmentProgress = 0;
+    let first = true;
+    for (const p of this.state.players) {
+      if (p.role !== 'fugitive' || p.isCaught) continue;
+      let progress = this.fugitiveRoutes.get(p.id) || { routeIndex: 0, segmentProgress: 0 };
+      let remaining = 2.6 * deltaSeconds;
+      while (remaining > 0) {
+        const cur = route[progress.routeIndex];
+        const nextIdx = (progress.routeIndex + 1) % route.length;
+        const nxt = route[nextIdx];
+        const segLen = Math.max(1, geoDistanceMeters(cur, nxt));
+        const leftInSeg = segLen * (1 - progress.segmentProgress);
+        if (remaining < leftInSeg) {
+          progress.segmentProgress += remaining / segLen;
+          remaining = 0;
+        } else {
+          remaining -= leftInSeg;
+          progress.routeIndex = nextIdx;
+          progress.segmentProgress = 0;
+        }
+      }
+      this.fugitiveRoutes.set(p.id, progress);
+      const start = route[progress.routeIndex];
+      const end = route[(progress.routeIndex + 1) % route.length];
+      const loc = { ...geoInterpolate(start, end, progress.segmentProgress), timestamp: this.clockMs };
+      this.fugitiveLocs.set(p.id, loc);
+      if (first) {
+        this.routeIndex = progress.routeIndex;
+        this.segmentProgress = progress.segmentProgress;
+        this.fugitiveLoc = loc;
+        first = false;
       }
     }
-    const start = route[this.routeIndex];
-    const end = route[(this.routeIndex + 1) % route.length];
-    this.fugitiveLoc = { ...geoInterpolate(start, end, this.segmentProgress), timestamp: this.clockMs };
   }
 
   _advanceHunters(deltaSeconds) {
@@ -654,25 +691,35 @@ export class LocalSimulatedClient {
   }
 
   _appendPing(isManual) {
-    const index = this.state.pings.length + 1;
-    const ping = {
-      id: uid(),
-      index,
-      coordinate: {
-        latitude: this.fugitiveLoc.latitude,
-        longitude: this.fugitiveLoc.longitude,
-        accuracyMeters: this.fugitiveLoc.accuracyMeters ?? 8,
+    const activeFugs = this.state.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+    const totalFugs = this.state.players.filter((p) => p.role === 'fugitive').length;
+    let firstPing = null;
+    for (const fug of activeFugs) {
+      const loc = this.fugitiveLocs.get(fug.id) || this.fugitiveLoc;
+      const index = this.state.pings.filter((p) => p.playerId === fug.id).length + 1;
+      const ping = {
+        id: uid(),
+        index,
+        playerId: fug.id,
+        playerName: fug.name,
+        coordinate: {
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          accuracyMeters: loc.accuracyMeters ?? 8,
+          timestamp: this.clockMs,
+        },
         timestamp: this.clockMs,
-      },
-      timestamp: this.clockMs,
-      isManual,
-    };
-    this.state.pings.push(ping);
-    this._emitEvent('ping', isManual ? `Handmatige GPS-ping #${index} verzonden.` : `Nieuwe GPS-ping #${index} ontvangen!`);
-    if (this.state.settings.randomChallengesEnabled && this.state.phase === 'hunting') {
+        isManual,
+      };
+      this.state.pings.push(ping);
+      if (!firstPing) firstPing = ping;
+      const nameSuffix = totalFugs > 1 ? ` van ${fug.name}` : '';
+      this._emitEvent('ping', isManual ? `Handmatige GPS-ping #${index}${nameSuffix} verzonden.` : `Nieuwe GPS-ping #${index}${nameSuffix} ontvangen!`);
+    }
+    if (firstPing && this.state.settings.randomChallengesEnabled && this.state.phase === 'hunting') {
       this._issueChallenge();
     }
-    return ping;
+    return firstPing || this.state.pings[this.state.pings.length - 1];
   }
 
   _issueChallenge() {
@@ -702,19 +749,30 @@ export class LocalSimulatedClient {
     const pending = this.state.pendingCatch;
     if (!pending) return;
     const actor = this.state.players.find((p) => p.id === byId);
-    if (!actor || (actor.role !== 'fugitive' && !(forceByHost && actor.isHost))) return;
+    const isTarget = actor && actor.role === 'fugitive' && (!pending.targetFugitiveId || actor.id === pending.targetFugitiveId);
+    if (!actor || (!isTarget && !(forceByHost && actor.isHost))) return;
 
+    const target = this.state.players.find((p) => p.id === pending.targetFugitiveId)
+      || this.state.players.find((p) => p.role === 'fugitive' && !p.isCaught);
+    const targetName = pending.targetFugitiveName || target?.name || 'Vluchteling';
     this.state.pendingCatch = null;
     if (accept) {
-      this.state.phase = 'finished';
-      this.state.winner = 'hunters';
-      this.state.endReason = 'caught';
-      this.state.finishedAt = this.clockMs;
-      this._emitEvent('caught', `Vluchteling is gepakt door ${pending.hunterName}!`);
-      this._emitAlert('GEPAKT!', `De jagers winnen! ${pending.hunterName} heeft de vluchteling gepakt.`, 'success');
-      this.stop();
+      if (target) target.isCaught = true;
+      const remaining = this.state.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+      if (remaining.length === 0) {
+        this.state.phase = 'finished';
+        this.state.winner = 'hunters';
+        this.state.endReason = 'caught';
+        this.state.finishedAt = this.clockMs;
+        this._emitEvent('caught', `Alle vluchtelingen zijn gepakt! Laatste: ${targetName} (${pending.hunterName}).`);
+        this._emitAlert('GEPAKT!', `De jagers winnen! ${pending.hunterName} heeft ${targetName} gepakt.`, 'success');
+        this.stop();
+      } else {
+        this._emitEvent('caught', `${targetName} is gepakt door ${pending.hunterName}! Nog ${remaining.length} over.`);
+        this._emitAlert('GEPAKT!', `${targetName} is gepakt door ${pending.hunterName}! Nog ${remaining.length} over.`, 'warning');
+      }
     } else {
-      this._emitEvent('catchRejected', 'Vangstmelding afgewezen. De jacht gaat door!');
+      this._emitEvent('catchRejected', `Vangstmelding op ${targetName} afgewezen. De jacht gaat door!`);
       this._emitAlert('Niet gepakt!', 'De vangstmelding is afgewezen. De jacht gaat door!', 'info');
     }
     this._emitState();
@@ -743,9 +801,11 @@ export class LocalSimulatedClient {
       return { ...p, lastLocation };
     });
 
+    const localObj = this.state.players.find((p) => p.id === this.localPlayerId);
+    const localLive = localObj?.role === 'fugitive' ? (this.fugitiveLocs.get(localObj.id) || this.fugitiveLoc) : null;
     this.onEvent({
       type: 'stateSync',
-      fugitiveLiveLocation: viewerIsFug ? { ...this.fugitiveLoc } : null,
+      fugitiveLiveLocation: localLive ? { ...localLive } : null,
       state: {
         ...this.state,
         settings: { ...this.state.settings },

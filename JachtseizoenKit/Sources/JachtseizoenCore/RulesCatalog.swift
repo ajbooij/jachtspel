@@ -30,13 +30,13 @@ public enum RulesCatalog {
                 id: "doel",
                 systemImage: "target",
                 title: "1. Doel van het spel",
-                summary: "Eén vluchteling probeert uit handen te blijven van het team jagers gedurende \(totalTime).",
+                summary: "Eén of meerdere vluchtelingen/teams proberen uit handen te blijven van de jagers gedurende \(totalTime).",
                 bullets: [
-                    "De vluchteling wint als de klok afloopt zonder gepakt te zijn.",
+                    "De vluchtelingen winnen als de klok afloopt terwijl minstens één speler/team nog vrij is.",
                     settings.isTagOnlyCatch
-                        ? "De jagers winnen zodra de vluchteling fysiek wordt aangetikt en bevestigd."
-                        : "De jagers winnen zodra de vluchteling binnen de vangststraal wordt getikt en bevestigd.",
-                    "Werk als jagers samen en knip vluchtroutes af."
+                        ? "De jagers winnen zodra alle vluchtelingen fysiek zijn aangetikt en bevestigd."
+                        : "De jagers winnen zodra alle vluchtelingen binnen de vangststraal zijn getikt en bevestigd.",
+                    "Elke vluchteling/team krijgt een eigen gekleurde GPS-ping met naam op de kaart."
                 ]
             ),
             RuleSection(

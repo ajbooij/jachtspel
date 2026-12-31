@@ -7,7 +7,32 @@ import {
   formatDuration,
   getRuleSections,
   LocalSimulatedClient,
-} from '/sim.js?v=8';
+} from '/sim.js?v=9';
+
+const FUGITIVE_COLORS = ['#FF5A1F', '#BF5AF2', '#FFD60A', '#30D158', '#FF2D55', '#64D2FF'];
+
+function fugitiveColor(session, playerId) {
+  const fugitives = (session?.players || []).filter((p) => p.role === 'fugitive');
+  const idx = fugitives.findIndex((p) => p.id === playerId);
+  return FUGITIVE_COLORS[(idx >= 0 ? idx : 0) % FUGITIVE_COLORS.length];
+}
+
+function groupPingsByFugitive(pings) {
+  const groups = new Map();
+  for (const ping of (pings || [])) {
+    const key = ping.playerId || 'default';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(ping);
+  }
+  return groups;
+}
+
+function isTargetOfPendingCatch(s) {
+  const pending = s?.pendingCatch;
+  if (!pending) return false;
+  if (pending.targetFugitiveId) return appState.localPlayerId === pending.targetFugitiveId;
+  return localRole() === 'fugitive';
+}
 
 const STORAGE_KEYS = {
   playerName: 'jachtseizoen.playerName',
@@ -48,6 +73,7 @@ const appState = {
   wakeRetryDone: false,
   renderedCatchKey: null,
   lastRadiusUpdateMs: 0,
+  selectedCatchTargetId: null,
 };
 
 // DOM references
@@ -61,7 +87,7 @@ const views = {
 
 let gameMap = null;
 let gameMapLayers = null;
-let searchCircleLayer = null;
+let searchCircleLayers = [];
 let gameoverMap = null;
 let gameoverLayers = null;
 
@@ -476,7 +502,8 @@ function leaveSession(sendLeave = true) {
   appState.selectedPingId = null;
   appState.hasCenteredGameMap = false;
   appState.renderedCatchKey = null;
-  searchCircleLayer = null;
+  appState.selectedCatchTargetId = null;
+  searchCircleLayers = [];
 
   closeModal('modal-catch');
   closeModal('modal-pings');
@@ -520,7 +547,7 @@ function handleServerMessage(msg) {
         centerGameMap();
       }
 
-      if (msg.state.pendingCatch && msg.state.pendingCatch.id !== prevPendingId && localRole() === 'fugitive') {
+      if (msg.state.pendingCatch && msg.state.pendingCatch.id !== prevPendingId && isTargetOfPendingCatch(msg.state)) {
         openCatchModal();
       } else if (!$('modal-catch').classList.contains('hidden')) {
         const nextCatchKey = msg.state.pendingCatch ? msg.state.pendingCatch.id : 'report';
@@ -565,9 +592,11 @@ function startUiTicker() {
       renderGameHudOnly();
       checkPrePingWarning();
       const now = nowMs();
-      if (searchCircleLayer && appState.session.phase === 'hunting' && now - appState.lastRadiusUpdateMs >= 1000) {
+      if (searchCircleLayers.length > 0 && appState.session.phase === 'hunting' && now - appState.lastRadiusUpdateMs >= 1000) {
         appState.lastRadiusUpdateMs = now;
-        searchCircleLayer.setRadius(searchRadiusMeters(appState.session));
+        for (const entry of searchCircleLayers) {
+          entry.layer.setRadius(searchRadiusMetersForPing(appState.session, entry.latestPing));
+        }
       }
     }
   }, 300);
@@ -805,9 +834,16 @@ function renderGameHudOnly() {
   const role = localRole();
   const isHeadStart = s.phase === 'headStart';
 
+  const me = localPlayer();
+  const isCaughtFugitive = role === 'fugitive' && Boolean(me?.isCaught);
   const roleBadge = $('hud-role-badge');
-  roleBadge.textContent = role === 'fugitive' ? 'VLUCHTELING' : 'JAGER';
-  roleBadge.className = `badge ${role === 'fugitive' ? 'badge-orange' : 'badge-cyan'}`;
+  if (isCaughtFugitive) {
+    roleBadge.textContent = 'GEPAKT';
+    roleBadge.className = 'badge badge-red';
+  } else {
+    roleBadge.textContent = role === 'fugitive' ? 'VLUCHTELING' : 'JAGER';
+    roleBadge.className = `badge ${role === 'fugitive' ? 'badge-orange' : 'badge-cyan'}`;
+  }
 
   const phaseBadge = $('hud-phase-badge');
   phaseBadge.textContent = isHeadStart ? 'VOORSPRONG' : 'DE JACHT';
@@ -838,6 +874,20 @@ function renderGameHudOnly() {
   }
 
   $('sim-strip').classList.toggle('hidden', !appState.isSimulation);
+
+  const fugitives = s.players.filter((p) => p.role === 'fugitive');
+  const fugStrip = $('fugitives-strip');
+  if (fugitives.length > 1) {
+    const freeCount = fugitives.filter((p) => !p.isCaught).length;
+    fugStrip.classList.remove('hidden');
+    fugStrip.innerHTML = `<span class="fugitive-count">${freeCount}/${fugitives.length} vrij</span>`
+      + fugitives.map((f) => {
+        const col = fugitiveColor(s, f.id);
+        return `<span class="fugitive-pill ${f.isCaught ? 'caught' : ''}"><span class="fugitive-dot" style="background:${col}"></span>${escapeHtml(f.name)}${f.isCaught ? ' ✓' : ''}</span>`;
+      }).join('');
+  } else {
+    fugStrip.classList.add('hidden');
+  }
   $('sim-hunt-actions').classList.toggle('hidden', !appState.isSimulation || s.phase !== 'hunting');
   document.querySelectorAll('.speed-pill').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.speed) === appState.simSpeed);
@@ -873,23 +923,45 @@ function renderGameHudOnly() {
   const pending = s.pendingCatch;
   $('pending-catch-banner').classList.toggle('hidden', !pending);
   if (pending) {
-    $('catch-banner-title').textContent = role === 'fugitive' ? 'VANGST GEMELD — BEVESTIG NU' : 'VANGSTMELDING OPEN';
+    const isTarget = isTargetOfPendingCatch(s);
+    const targetLabel = pending.targetFugitiveName && fugitives.length > 1 ? ` (${pending.targetFugitiveName})` : '';
+    $('catch-banner-title').textContent = isTarget ? 'VANGST GEMELD — BEVESTIG NU' : `VANGSTMELDING OPEN${targetLabel}`;
     $('catch-banner-sub').textContent = `${pending.hunterName} wacht op reactie • Tik om te openen`;
   }
 
-  // Distance strip for hunters
-  const latestPing = s.pings[s.pings.length - 1];
+  // Distance strip for hunters (nearest uncaught fugitive's latest ping)
+  const myLoc = viewerCoordinate();
   const distStrip = $('distance-strip');
-  if (role === 'hunter' && latestPing) {
+  let nearestLatest = null;
+  if (role === 'hunter' && s.pings.length > 0) {
+    const groups = groupPingsByFugitive(s.pings);
+    const uncaughtIds = new Set(fugitives.filter((f) => !f.isCaught).map((f) => f.id));
+    let bestDist = Infinity;
+    for (const [key, list] of groups.entries()) {
+      if (uncaughtIds.size > 0 && key !== 'default' && !uncaughtIds.has(key)) continue;
+      const last = list[list.length - 1];
+      if (myLoc) {
+        const d = geoDistanceMeters(myLoc, last.coordinate);
+        if (d < bestDist) {
+          bestDist = d;
+          nearestLatest = last;
+        }
+      } else {
+        nearestLatest = last;
+      }
+    }
+    if (!nearestLatest) nearestLatest = s.pings[s.pings.length - 1];
+  }
+  if (role === 'hunter' && nearestLatest) {
     distStrip.classList.remove('hidden');
-    $('distance-ping-label').textContent = `Laatste ping #${latestPing.index}`;
-    const myLoc = viewerCoordinate();
+    const nameTag = fugitives.length > 1 && nearestLatest.playerName ? ` (${nearestLatest.playerName})` : '';
+    $('distance-ping-label').textContent = `Ping #${nearestLatest.index}${nameTag}`;
     if (myLoc) {
-      const dist = geoDistanceMeters(myLoc, latestPing.coordinate);
-      const dir = compassDirectionDutch(geoBearingDegrees(myLoc, latestPing.coordinate));
+      const dist = geoDistanceMeters(myLoc, nearestLatest.coordinate);
+      const dir = compassDirectionDutch(geoBearingDegrees(myLoc, nearestLatest.coordinate));
       $('distance-value').textContent = `${formatDistanceDutch(dist)} • ${dir}`;
     } else {
-      $('distance-value').textContent = `${formatDuration((now - latestPing.timestamp) / 1000)} geleden`;
+      $('distance-value').textContent = `${formatDuration((now - nearestLatest.timestamp) / 1000)} geleden`;
     }
   } else {
     distStrip.classList.add('hidden');
@@ -901,7 +973,7 @@ function renderGameHudOnly() {
   if (s.phase === 'hunting' && role === 'hunter') {
     primaryBtn.classList.remove('hidden', 'mode-orange');
     primaryBtn.textContent = '✋ Vangst';
-  } else if (s.phase === 'hunting' && role === 'fugitive') {
+  } else if (s.phase === 'hunting' && role === 'fugitive' && !isCaughtFugitive) {
     primaryBtn.classList.remove('hidden');
     primaryBtn.classList.add('mode-orange');
     primaryBtn.textContent = '📡 Ping';
@@ -911,10 +983,14 @@ function renderGameHudOnly() {
 }
 
 function renderGameOver(s) {
+  const fugitives = s.players.filter((p) => p.role === 'fugitive');
+  const multi = fugitives.length > 1;
   const icon = s.endReason === 'caught' ? '✅' : (s.endReason === 'timeExpired' ? '🏆' : '🏁');
   const title = s.endReason === 'caught'
-    ? 'DE VLUCHTELING IS GEPAKT!'
-    : (s.endReason === 'timeExpired' ? 'DE VLUCHTELING IS ONTSNAPT!' : 'SPEL BEËINDIGD');
+    ? (multi ? 'ALLE VLUCHTELINGEN ZIJN GEPAKT!' : 'DE VLUCHTELING IS GEPAKT!')
+    : (s.endReason === 'timeExpired'
+      ? (multi ? 'DE VLUCHTELINGEN ZIJN ONTSNAPT!' : 'DE VLUCHTELING IS ONTSNAPT!')
+      : 'SPEL BEËINDIGD');
   const sub = s.endReason === 'caught'
     ? 'Team Jagers heeft de klopjacht gewonnen.'
     : (s.endReason === 'timeExpired' ? 'De tijd is om — knap uit handen gebleven!' : 'De spelleider heeft deze ronde gestopt.');
@@ -923,7 +999,7 @@ function renderGameOver(s) {
   $('gameover-title').textContent = title;
   $('gameover-subtitle').textContent = sub;
 
-  const winnerLabel = s.winner === 'hunters' ? 'Jagers' : (s.winner === 'fugitive' ? 'Vluchteling' : 'Geen winnaar');
+  const winnerLabel = s.winner === 'hunters' ? 'Jagers' : (s.winner === 'fugitive' ? (multi ? 'Vluchtelingen' : 'Vluchteling') : 'Geen winnaar');
   $('stat-winner').textContent = winnerLabel;
   $('stat-winner').className = s.winner === 'hunters' ? 'text-cyan' : (s.winner === 'fugitive' ? 'text-orange' : '');
 
@@ -932,8 +1008,10 @@ function renderGameOver(s) {
   $('stat-pings').textContent = String(s.pings.length);
 
   let totalDist = 0;
-  for (let i = 1; i < s.pings.length; i += 1) {
-    totalDist += geoDistanceMeters(s.pings[i - 1].coordinate, s.pings[i].coordinate);
+  for (const list of groupPingsByFugitive(s.pings).values()) {
+    for (let i = 1; i < list.length; i += 1) {
+      totalDist += geoDistanceMeters(list[i - 1].coordinate, list[i].coordinate);
+    }
   }
   $('stat-distance').textContent = formatDistanceDutch(totalDist);
 
@@ -946,11 +1024,10 @@ function hasLeaflet() {
   return typeof window.L !== 'undefined' && typeof window.L.map === 'function';
 }
 
-function searchRadiusMeters(s) {
-  const latest = s.pings[s.pings.length - 1];
-  if (!latest) return Math.max(35, s.settings.catchRadiusMeters);
-  const elapsed = Math.max(0, (nowMs() - latest.timestamp) / 1000);
-  const base = Math.max(35, latest.coordinate.accuracyMeters || 25);
+function searchRadiusMetersForPing(s, ping) {
+  if (!ping) return Math.max(35, s.settings.catchRadiusMeters);
+  const elapsed = Math.max(0, (nowMs() - ping.timestamp) / 1000);
+  const base = Math.max(35, ping.coordinate.accuracyMeters || 25);
   return Math.min(1500, base + elapsed * 1.4);
 }
 
@@ -981,40 +1058,56 @@ function updateGameMap(s) {
   $('map-container').classList.remove('hidden');
   $('fallback-map-canvas').classList.add('hidden');
   gameMapLayers.clearLayers();
-  searchCircleLayer = null;
+  searchCircleLayers = [];
 
   const pings = s.pings || [];
-  if (pings.length >= 2) {
-    window.L.polyline(pings.map((p) => [p.coordinate.latitude, p.coordinate.longitude]), {
-      color: '#FF5A1F',
-      weight: 3.5,
-      opacity: 0.85,
-      dashArray: '8 6',
-    }).addTo(gameMapLayers);
-  }
+  const fugitives = s.players.filter((p) => p.role === 'fugitive');
+  const multi = fugitives.length > 1;
+  const groups = groupPingsByFugitive(pings);
 
-  const latest = pings[pings.length - 1];
-  if (latest && s.phase === 'hunting') {
-    searchCircleLayer = window.L.circle([latest.coordinate.latitude, latest.coordinate.longitude], {
-      radius: searchRadiusMeters(s),
-      color: '#FF5A1F',
-      weight: 1.5,
-      opacity: 0.65,
-      fillColor: '#FF5A1F',
-      fillOpacity: 0.14,
-    }).addTo(gameMapLayers);
-  }
+  for (const [key, list] of groups.entries()) {
+    const color = key === 'default' ? '#FF5A1F' : fugitiveColor(s, key);
+    if (list.length >= 2) {
+      window.L.polyline(list.map((p) => [p.coordinate.latitude, p.coordinate.longitude]), {
+        color,
+        weight: 3.5,
+        opacity: 0.85,
+        dashArray: '8 6',
+      }).addTo(gameMapLayers);
+    }
 
-  for (const ping of pings) {
-    const isLatest = latest && ping.id === latest.id;
-    const size = isLatest ? 30 : 24;
-    const icon = window.L.divIcon({
-      className: '',
-      html: `<div class="jacht-ping-marker ${isLatest ? 'latest' : ''}" style="width:${size}px;height:${size}px;">${ping.index}</div>`,
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
-    });
-    window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon }).addTo(gameMapLayers);
+    const latest = list[list.length - 1];
+    const fugPlayer = key === 'default' ? null : s.players.find((p) => p.id === key);
+    if (latest && s.phase === 'hunting' && !fugPlayer?.isCaught) {
+      const layer = window.L.circle([latest.coordinate.latitude, latest.coordinate.longitude], {
+        radius: searchRadiusMetersForPing(s, latest),
+        color,
+        weight: 1.5,
+        opacity: 0.65,
+        fillColor: color,
+        fillOpacity: 0.14,
+      }).addTo(gameMapLayers);
+      searchCircleLayers.push({ layer, latestPing: latest });
+    }
+
+    for (const ping of list) {
+      const isLatest = latest && ping.id === latest.id;
+      const size = isLatest ? 30 : 24;
+      const markerStyle = isLatest
+        ? `width:${size}px;height:${size}px;background:${color};box-shadow:0 0 14px ${color};`
+        : `width:${size}px;height:${size}px;border-color:${color};`;
+      const showLabel = isLatest && multi && ping.playerName;
+      const html = showLabel
+        ? `<div class="jacht-ping-wrap"><div class="jacht-ping-marker ${isLatest ? 'latest' : ''}" style="${markerStyle}">${ping.index}</div><span class="jacht-marker-label" style="border:1px solid ${color};">${escapeHtml(ping.playerName)}</span></div>`
+        : `<div class="jacht-ping-marker ${isLatest ? 'latest' : ''}" style="${markerStyle}">${ping.index}</div>`;
+      const icon = window.L.divIcon({
+        className: '',
+        html,
+        iconSize: showLabel ? [72, 48] : [size, size],
+        iconAnchor: showLabel ? [36, size / 2] : [size / 2, size / 2],
+      });
+      window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon }).addTo(gameMapLayers);
+    }
   }
 
   for (const p of s.players) {
@@ -1077,27 +1170,42 @@ function renderGameOverMap(s) {
     gameoverLayers = window.L.layerGroup().addTo(gameoverMap);
   }
   gameoverLayers.clearLayers();
-  const coords = s.pings.map((p) => [p.coordinate.latitude, p.coordinate.longitude]);
-  if (coords.length >= 2) {
-    const line = window.L.polyline(coords, { color: '#FF5A1F', weight: 3.5, dashArray: '8 6' }).addTo(gameoverLayers);
-    setTimeout(() => {
-      gameoverMap.invalidateSize();
-      gameoverMap.fitBounds(line.getBounds().pad(0.28));
-    }, 80);
-  } else if (coords.length === 1) {
-    setTimeout(() => {
-      gameoverMap.invalidateSize();
-      gameoverMap.setView(coords[0], 15);
-    }, 80);
+  const allCoords = s.pings.map((p) => [p.coordinate.latitude, p.coordinate.longitude]);
+  const groups = groupPingsByFugitive(s.pings);
+  for (const [key, list] of groups.entries()) {
+    const color = key === 'default' ? '#FF5A1F' : fugitiveColor(s, key);
+    if (list.length >= 2) {
+      window.L.polyline(list.map((p) => [p.coordinate.latitude, p.coordinate.longitude]), {
+        color,
+        weight: 3.5,
+        dashArray: '8 6',
+      }).addTo(gameoverLayers);
+    }
+    for (const ping of list) {
+      const isLatest = ping.id === list[list.length - 1].id;
+      const style = isLatest
+        ? `width:24px;height:24px;background:${color};`
+        : `width:24px;height:24px;border-color:${color};`;
+      const icon = window.L.divIcon({
+        className: '',
+        html: `<div class="jacht-ping-marker ${isLatest ? 'latest' : ''}" style="${style}">${ping.index}</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      });
+      window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon }).addTo(gameoverLayers);
+    }
   }
-  for (const ping of s.pings) {
-    const icon = window.L.divIcon({
-      className: '',
-      html: `<div class="jacht-ping-marker ${ping.index === s.pings.length ? 'latest' : ''}" style="width:24px;height:24px;">${ping.index}</div>`,
-      iconSize: [24, 24],
-      iconAnchor: [12, 12],
-    });
-    window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon }).addTo(gameoverLayers);
+  if (allCoords.length >= 2) {
+    const bounds = window.L.latLngBounds(allCoords);
+    setTimeout(() => {
+      gameoverMap.invalidateSize();
+      gameoverMap.fitBounds(bounds.pad(0.28));
+    }, 80);
+  } else if (allCoords.length === 1) {
+    setTimeout(() => {
+      gameoverMap.invalidateSize();
+      gameoverMap.setView(allCoords[0], 15);
+    }, 80);
   }
 }
 
@@ -1146,36 +1254,39 @@ function drawCanvasMap(canvas, s, showHunters) {
     h - ((c.latitude - (minLat - padLat)) / ((maxLat - minLat) + padLat * 2)) * h,
   ];
 
-  if (s.pings.length >= 2) {
-    ctx.save();
-    ctx.strokeStyle = '#FF5A1F';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([7, 5]);
-    ctx.beginPath();
-    s.pings.forEach((p, idx) => {
-      const [x, y] = toXY(p.coordinate);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  for (const ping of s.pings) {
-    const [x, y] = toXY(ping.coordinate);
-    const isLatest = ping.index === s.pings.length;
-    ctx.beginPath();
-    ctx.arc(x, y, isLatest ? 14 : 11, 0, Math.PI * 2);
-    ctx.fillStyle = isLatest ? '#FF5A1F' : '#1F2532';
-    ctx.fill();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(ping.index), x, y);
+  const canvasGroups = groupPingsByFugitive(s.pings);
+  for (const [key, list] of canvasGroups.entries()) {
+    const color = key === 'default' ? '#FF5A1F' : fugitiveColor(s, key);
+    if (list.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      list.forEach((p, idx) => {
+        const [x, y] = toXY(p.coordinate);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const ping of list) {
+      const [x, y] = toXY(ping.coordinate);
+      const isLatest = ping.id === list[list.length - 1].id;
+      ctx.beginPath();
+      ctx.arc(x, y, isLatest ? 14 : 11, 0, Math.PI * 2);
+      ctx.fillStyle = isLatest ? color : '#1F2532';
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(ping.index), x, y);
+    }
   }
 
   if (showHunters) {
@@ -1243,8 +1354,9 @@ function openPingsModal() {
   if (s.pings.length === 0) {
     $('pings-list').innerHTML = '<div class="card center-card"><p class="muted">Nog geen GPS-pings ontvangen.</p></div>';
   } else {
+    const multiFug = s.players.filter((p) => p.role === 'fugitive').length > 1;
     $('pings-list').innerHTML = [...s.pings].reverse().map((ping) => {
-      const isLatest = ping.index === s.pings.length;
+      const color = ping.playerId ? fugitiveColor(s, ping.playerId) : '#FF5A1F';
       const ago = formatDuration(Math.max(0, (nowMs() - ping.timestamp) / 1000));
       let right = '';
       if (myLoc) {
@@ -1252,11 +1364,15 @@ function openPingsModal() {
         const dir = compassDirectionDutch(geoBearingDegrees(myLoc, ping.coordinate));
         right = `<div class="text-right"><strong class="mono text-cyan" style="font-size:13px;">${formatDistanceDutch(d)}</strong><div class="muted-small">Richting ${dir}</div></div>`;
       }
+      const nameBadge = multiFug && ping.playerName
+        ? ` <span class="badge" style="background:${color}2e;color:${color};border:1px solid ${color}77;">${escapeHtml(ping.playerName)}</span>`
+        : '';
       return `
-        <button class="ping-item ${isLatest ? 'latest' : ''}" data-focus-ping="${ping.index}" type="button">
-          <div class="ping-num">#${ping.index}</div>
+        <button class="ping-item" data-focus-ping-id="${escapeHtml(ping.id)}" type="button" style="border-color:${color}55;">
+          <div class="ping-num" style="background:${color};">#${ping.index}</div>
           <div style="flex:1;">
             <strong class="mono" style="font-size:13.5px;">${fmtTime(ping.timestamp)}</strong>
+            ${nameBadge}
             ${ping.isManual ? ' <span class="badge badge-cyan">HANDMATIG</span>' : ''}
             <div class="muted-small">${ago} geleden</div>
           </div>
@@ -1265,9 +1381,9 @@ function openPingsModal() {
       `;
     }).join('');
 
-    $('pings-list').querySelectorAll('[data-focus-ping]').forEach((btn) => {
+    $('pings-list').querySelectorAll('[data-focus-ping-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const target = s.pings.find((p) => p.index === Number(btn.dataset.focusPing));
+        const target = s.pings.find((p) => p.id === btn.dataset.focusPingId);
         if (target && gameMap) {
           gameMap.setView([target.coordinate.latitude, target.coordinate.longitude], 16, { animate: true });
         }
@@ -1299,10 +1415,16 @@ function renderCatchModal() {
   appState.renderedCatchKey = pending ? pending.id : 'report';
 
   if (!pending) {
-    const myLoc = viewerCoordinate();
-    const latest = s.pings[s.pings.length - 1];
-    const distLine = myLoc && latest
-      ? `<div class="card card-compact"><div class="setting-row"><span>Afstand tot laatste ping</span><strong class="mono text-cyan">${formatDistanceDutch(geoDistanceMeters(myLoc, latest.coordinate))}</strong></div></div>`
+    const uncaught = s.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+    if (!uncaught.some((p) => p.id === appState.selectedCatchTargetId)) {
+      appState.selectedCatchTargetId = uncaught[0]?.id || null;
+    }
+    const targetPickerHtml = uncaught.length > 1
+      ? `<div class="card card-compact"><span class="micro-label" style="display:block;margin-bottom:8px;">WIE HEB JE GEPAKT?</span><div class="catch-target-grid">${uncaught.map((f) => {
+        const col = fugitiveColor(s, f.id);
+        const active = f.id === appState.selectedCatchTargetId;
+        return `<button class="catch-target-btn ${active ? 'active' : ''}" data-catch-target="${escapeHtml(f.id)}" type="button" style="${active ? `border-color:${col};background:${col}28;` : ''}"><span class="fugitive-dot" style="background:${col}"></span>${escapeHtml(f.name)}</button>`;
+      }).join('')}</div></div>`
       : '';
     body.innerHTML = `
       <div class="center-card" style="display:flex;flex-direction:column;gap:8px;">
@@ -1310,16 +1432,23 @@ function renderCatchModal() {
         <h3 style="margin:0;font-size:21px;">Vangst melden</h3>
         <p class="muted">${s.settings.catchRadiusMeters === 0 ? 'Heb je de vluchteling fysiek aangetikt? Meld de vangst voor directe bevestiging.' : `Heb je de vluchteling aangetikt of sta je binnen ${s.settings.catchRadiusMeters} m?`}</p>
       </div>
-      ${distLine}
+      ${targetPickerHtml}
       <input id="input-catch-note" class="text-input" type="text" maxlength="120" placeholder="Korte notitie (optioneel), bijv. 'Bij de Dom!'">
       <button id="btn-submit-catch" class="btn btn-red" type="button">🚨 VANGST MELDEN!</button>
     `;
+    body.querySelectorAll('[data-catch-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        appState.selectedCatchTargetId = btn.dataset.catchTarget;
+        renderCatchModal();
+      });
+    });
     $('btn-submit-catch').addEventListener('click', () => {
       const note = $('input-catch-note').value || '';
       const loc = viewerCoordinate();
       sendMessage({
         type: 'requestCatch',
         note,
+        targetFugitiveId: appState.selectedCatchTargetId || undefined,
         latitude: loc?.latitude,
         longitude: loc?.longitude,
       });
@@ -1327,7 +1456,10 @@ function renderCatchModal() {
     return;
   }
 
-  const role = localRole();
+  const isTarget = isTargetOfPendingCatch(s);
+  const targetRowHtml = pending.targetFugitiveName
+    ? `<div class="setting-row"><span>Vluchteling</span><strong>${escapeHtml(pending.targetFugitiveName)}</strong></div>`
+    : '';
   const inRange = pending.distanceMeters !== null && pending.distanceMeters !== undefined
     ? (s.settings.catchRadiusMeters === 0 ? pending.distanceMeters <= 25 : pending.distanceMeters <= s.settings.catchRadiusMeters)
     : false;
@@ -1339,20 +1471,21 @@ function renderCatchModal() {
   body.innerHTML = `
     <div class="center-card" style="display:flex;flex-direction:column;gap:8px;">
       <div style="font-size:44px;">🔔</div>
-      <h3 style="margin:0;font-size:21px;">${role === 'fugitive' ? 'Ben je gepakt?' : 'Wachten op bevestiging'}</h3>
+      <h3 style="margin:0;font-size:21px;">${isTarget ? 'Ben je gepakt?' : 'Wachten op bevestiging'}</h3>
     </div>
     <div class="card card-red">
       <div class="setting-row"><span>Gemeld door</span><strong>${escapeHtml(pending.hunterName)}</strong></div>
+      ${targetRowHtml}
       ${distHtml}
       ${noteHtml}
     </div>
-    ${role === 'fugitive'
+    ${isTarget
       ? `
         <button id="btn-catch-accept" class="btn btn-red" type="button">✅ Bevestig vangst (ik ben gepakt)</button>
         <button id="btn-catch-reject" class="btn btn-secondary" type="button">✕ Niet gepakt (afwijzen)</button>
       `
       : `
-        <p class="muted" style="text-align:center;">Wachten tot de vluchteling reageert...</p>
+        <p class="muted" style="text-align:center;">Wachten tot ${escapeHtml(pending.targetFugitiveName || 'de vluchteling')} reageert...</p>
         ${isLocalHost() ? '<button id="btn-catch-force" class="btn btn-orange" type="button">👑 Forceer vangst (Spelleider)</button>' : ''}
       `
     }

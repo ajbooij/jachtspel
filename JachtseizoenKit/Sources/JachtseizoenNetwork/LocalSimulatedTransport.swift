@@ -169,13 +169,14 @@ public actor LocalSimulatedTransport: GameTransport {
                 emitState()
             }
 
-        case .requestCatch(let note, let location):
+        case .requestCatch(let note, let location, let targetFugitiveId):
             guard var current = state else { return }
             guard let alert = engine.requestCatch(
                 state: &current,
                 hunterId: localPlayerId,
                 hunterLocation: location ?? simulation.hunterLocations[localPlayerId],
                 fugitiveLiveLocation: simulation.fugitiveLocation,
+                targetFugitiveId: targetFugitiveId,
                 note: note,
                 at: simulation.simulatedClock
             ) else {

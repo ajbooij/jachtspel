@@ -351,9 +351,9 @@ public final class AppViewModel {
         Task { await send(.completeChallenge) }
     }
 
-    public func requestCatch(note: String) {
+    public func requestCatch(note: String, targetFugitiveId: String? = nil) {
         let loc = viewerCoordinate
-        Task { await send(.requestCatch(note: note, location: loc)) }
+        Task { await send(.requestCatch(note: note, location: loc, targetFugitiveId: targetFugitiveId)) }
     }
 
     public func respondCatch(accept: Bool, forceByHost: Bool = false) {
@@ -469,8 +469,11 @@ public final class AppViewModel {
                 warnedNextPingAt = nil
             }
 
-            if let pending = newState.pendingCatch, pending.id != previousPendingId, localRole == .fugitive {
-                showCatchSheet = true
+            if let pending = newState.pendingCatch, pending.id != previousPendingId {
+                let isTarget = pending.targetFugitiveId.map { $0 == localPlayerId } ?? (localRole == .fugitive)
+                if isTarget {
+                    showCatchSheet = true
+                }
             }
 
         case .alert(let alert):

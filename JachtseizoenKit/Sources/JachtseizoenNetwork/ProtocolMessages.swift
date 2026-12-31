@@ -54,7 +54,7 @@ public enum ClientMessage: Sendable, Equatable {
     case triggerManualPing
     case triggerChallenge
     case completeChallenge
-    case requestCatch(note: String?, location: Coordinate?)
+    case requestCatch(note: String?, location: Coordinate?, targetFugitiveId: String? = nil)
     case respondCatch(accept: Bool, forceByHost: Bool)
     case endGame
     case leaveRoom
@@ -74,6 +74,7 @@ extension ClientMessage: Codable {
         case longitude
         case accuracyMeters
         case note
+        case targetFugitiveId
         case accept
         case forceByHost
     }
@@ -111,9 +112,10 @@ extension ClientMessage: Codable {
             try container.encode("triggerChallenge", forKey: .type)
         case .completeChallenge:
             try container.encode("completeChallenge", forKey: .type)
-        case .requestCatch(let note, let location):
+        case .requestCatch(let note, let location, let targetFugitiveId):
             try container.encode("requestCatch", forKey: .type)
             try container.encodeIfPresent(note, forKey: .note)
+            try container.encodeIfPresent(targetFugitiveId, forKey: .targetFugitiveId)
             if let location {
                 try container.encode(location.latitude, forKey: .latitude)
                 try container.encode(location.longitude, forKey: .longitude)
@@ -172,7 +174,8 @@ extension ClientMessage: Codable {
             let loc: Coordinate? = (lat != nil && lon != nil) ? Coordinate(latitude: lat!, longitude: lon!) : nil
             self = .requestCatch(
                 note: try container.decodeIfPresent(String.self, forKey: .note),
-                location: loc
+                location: loc,
+                targetFugitiveId: try container.decodeIfPresent(String.self, forKey: .targetFugitiveId)
             )
         case "respondCatch":
             self = .respondCatch(

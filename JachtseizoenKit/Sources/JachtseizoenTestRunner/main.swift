@@ -16,14 +16,13 @@ func runCoreChecks() throws {
     let engine = GameEngine()
     let base = Date(timeIntervalSince1970: 1_700_000_000)
 
-    // 1. Single fugitive invariant
+    // 1. Multiple fugitives allowed
     var state = engine.createSession(roomCode: "RUN001", hostId: "h1", hostName: "Bram", now: base)
     engine.join(state: &state, playerId: "p2", playerName: "Lisa", now: base)
     engine.join(state: &state, playerId: "p3", playerName: "Daan", now: base)
     engine.assignRole(state: &state, playerId: "p3", role: .fugitive, now: base)
-    try expect(state.players.filter { $0.role == .fugitive }.count == 1, "Precies 1 vluchteling vereist")
-    try expect(state.fugitive?.id == "p3", "p3 moet vluchteling zijn")
-    print("✓ Single-fugitive invariant")
+    try expect(state.players.filter { $0.role == .fugitive }.count == 2, "Meerdere vluchtelingen toegestaan")
+    print("✓ Multiple fugitives support")
 
     // 2. HeadStart -> hunting + automatic ping #1
     var timed = engine.createSession(

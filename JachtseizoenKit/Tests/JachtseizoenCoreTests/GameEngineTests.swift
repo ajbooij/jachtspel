@@ -7,21 +7,40 @@ struct GameEngineTests {
     let engine = GameEngine()
     let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
 
-    @Test("Alleen één vluchteling tegelijk mogelijk")
-    func singleFugitiveInvariant() {
-        var state = engine.createSession(roomCode: "ABC123", hostId: "h1", hostName: "Bram", now: baseDate)
+    @Test("Meerdere losse vluchtelingen met eigen pings en pas voorbij als iedereen gepakt is")
+    func multipleSeparateFugitives() {
+        var state = engine.createSession(
+            roomCode: "MULTI1",
+            hostId: "h1",
+            hostName: "Bram",
+            settings: GameSettings(gameDurationSeconds: 600, headStartSeconds: 0, pingIntervalSeconds: 60),
+            now: baseDate
+        )
         engine.join(state: &state, playerId: "p2", playerName: "Lisa", now: baseDate)
         engine.join(state: &state, playerId: "p3", playerName: "Daan", now: baseDate)
 
-        // First joiner becomes fugitive automatically
+        // First joiner becomes fugitive automatically; assigning p3 keeps p2 as fugitive too
         #expect(state.players.first(where: { $0.id == "p2" })?.role == .fugitive)
-
-        // Assign p3 as fugitive -> p2 must become hunter
         engine.assignRole(state: &state, playerId: "p3", role: .fugitive, now: baseDate)
-        let fugitives = state.players.filter { $0.role == .fugitive }
-        #expect(fugitives.count == 1)
-        #expect(fugitives.first?.id == "p3")
-        #expect(state.players.first(where: { $0.id == "p2" })?.role == .hunter)
+        #expect(state.fugitives.count == 2)
+
+        state.players[1].lastLocation = Coordinate(latitude: 52.090, longitude: 5.120)
+        state.players[2].lastLocation = Coordinate(latitude: 52.095, longitude: 5.130)
+        engine.startGame(state: &state, at: baseDate)
+        #expect(state.pings.count == 2)
+
+        // Catch p2 -> game continues until p3 is also caught
+        engine.requestCatch(state: &state, hunterId: "h1", targetFugitiveId: "p2", at: baseDate.addingTimeInterval(10))
+        engine.respondCatch(state: &state, accept: true, byPlayerId: "p3", at: baseDate.addingTimeInterval(11))
+        #expect(state.pendingCatch != nil) // wrong fugitive ignored
+        engine.respondCatch(state: &state, accept: true, byPlayerId: "p2", at: baseDate.addingTimeInterval(12))
+        #expect(state.phase == .hunting)
+        #expect(state.uncaughtFugitives.count == 1)
+
+        engine.requestCatch(state: &state, hunterId: "h1", targetFugitiveId: "p3", at: baseDate.addingTimeInterval(20))
+        engine.respondCatch(state: &state, accept: true, byPlayerId: "p3", at: baseDate.addingTimeInterval(22))
+        #expect(state.phase == .finished)
+        #expect(state.winner == .hunters)
     }
 
     @Test("Overgang van voorsprong naar jacht stuurt automatisch ping #1")

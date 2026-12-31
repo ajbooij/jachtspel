@@ -6,6 +6,7 @@ public struct CatchVerificationSheet: View {
     let session: GameSessionState
     @Environment(\.dismiss) private var dismiss
     @State private var note = ""
+    @State private var selectedTargetId: String?
 
     public init(viewModel: AppViewModel, session: GameSessionState) {
         self.viewModel = viewModel
@@ -77,6 +78,36 @@ public struct CatchVerificationSheet: View {
                 }
             }
 
+            if session.uncaughtFugitives.count > 1 {
+                TacticalCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("WIE HEB JE GEPAKT?")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(JachtTheme.textMuted)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(session.uncaughtFugitives) { fug in
+                                    let active = (selectedTargetId ?? session.uncaughtFugitives.first?.id) == fug.id
+                                    Button {
+                                        selectedTargetId = fug.id
+                                    } label: {
+                                        Text(fug.name)
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(active ? JachtTheme.fugitiveOrange : .white)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(active ? JachtTheme.fugitiveOrange.opacity(0.22) : JachtTheme.surfaceElevated)
+                                            .clipShape(Capsule())
+                                            .overlay(Capsule().stroke(active ? JachtTheme.fugitiveOrange : JachtTheme.stroke, lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             TextField("Korte notitie (optioneel), bijv. 'Bij de Dom!'", text: $note)
                 .textFieldStyle(.plain)
                 .padding(14)
@@ -89,7 +120,8 @@ public struct CatchVerificationSheet: View {
                 )
 
             Button {
-                viewModel.requestCatch(note: note)
+                let targetId = selectedTargetId ?? session.uncaughtFugitives.first?.id
+                viewModel.requestCatch(note: note, targetFugitiveId: targetId)
             } label: {
                 Label("VANGST MELDEN!", systemImage: "exclamationmark.triangle.fill")
             }
@@ -98,7 +130,8 @@ public struct CatchVerificationSheet: View {
     }
 
     private func pendingView(_ pending: CatchRequest) -> some View {
-        VStack(spacing: 18) {
+        let isTarget = pending.targetFugitiveId.map { $0 == viewModel.localPlayerId } ?? (viewModel.localRole == .fugitive)
+        return VStack(spacing: 18) {
             ZStack {
                 Circle()
                     .fill(JachtTheme.alertRed.opacity(0.2))
@@ -108,7 +141,7 @@ public struct CatchVerificationSheet: View {
                     .foregroundStyle(JachtTheme.alertRed)
             }
 
-            Text(viewModel.localRole == .fugitive ? "Ben je gepakt?" : "Wachten op bevestiging")
+            Text(isTarget ? "Ben je gepakt?" : "Wachten op bevestiging")
                 .font(.system(.title2, design: .rounded).weight(.black))
                 .foregroundStyle(.white)
 
@@ -122,6 +155,18 @@ public struct CatchVerificationSheet: View {
                         Text(pending.hunterName)
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
+                    }
+
+                    if let targetName = pending.targetFugitiveName {
+                        HStack {
+                            Text("Vluchteling")
+                                .font(.caption)
+                                .foregroundStyle(JachtTheme.textMuted)
+                            Spacer()
+                            Text(targetName)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                        }
                     }
 
                     if let distance = pending.distanceMeters {
@@ -146,7 +191,7 @@ public struct CatchVerificationSheet: View {
                 }
             }
 
-            if viewModel.localRole == .fugitive {
+            if isTarget {
                 Button {
                     viewModel.respondCatch(accept: true)
                     dismiss()

@@ -20,7 +20,7 @@ function makeMockConn() {
   };
 }
 
-test('GameStore enforces single fugitive, strict privacy, pings, catch, and timer expiry', () => {
+test('GameStore enforces strict privacy, pings, catch, and timer expiry', () => {
   let fakeNow = 1_700_000_000_000;
   const store = new GameStore({ nowFn: () => fakeNow });
 
@@ -54,11 +54,16 @@ test('GameStore enforces single fugitive, strict privacy, pings, catch, and time
   const hostId = hostSession.playerId;
   const guestId = guestSession.playerId;
 
-  // Assign host fugitive -> guest becomes hunter
+  // Assign host fugitive and guest hunter
   store.handleMessage(hostConn, hostSession, JSON.stringify({
     type: 'assignRole',
     targetPlayerId: hostId,
     role: 'fugitive',
+  }));
+  store.handleMessage(hostConn, hostSession, JSON.stringify({
+    type: 'assignRole',
+    targetPlayerId: guestId,
+    role: 'hunter',
   }));
   let state = hostConn.lastOfType('stateSync').state;
   assert.equal(state.players.find((p) => p.id === hostId).role, 'fugitive');
@@ -191,4 +196,55 @@ test('GameStore accepts catchRadiusMeters: 0 (Tikken) and clamps negative values
   }));
   state = conn.lastOfType('stateSync').state;
   assert.equal(state.settings.catchRadiusMeters, 0);
+});
+
+test('GameStore supports multiple separate fugitives with individual pings, privacy, and catch-all win', () => {
+  let fakeNow = 1_700_000_000_000;
+  const store = new GameStore({ nowFn: () => fakeNow });
+  const hunter = { conn: makeMockConn(), sess: { roomCode: null, playerId: null } };
+  const fug1 = { conn: makeMockConn(), sess: { roomCode: null, playerId: null } };
+  const fug2 = { conn: makeMockConn(), sess: { roomCode: null, playerId: null } };
+
+  store.handleMessage(hunter.conn, hunter.sess, JSON.stringify({
+    type: 'createRoom',
+    playerName: 'Jager',
+    settings: { headStartSeconds: 0, pingIntervalSeconds: 60, gameDurationSeconds: 600 },
+  }));
+  const roomCode = hunter.conn.lastOfType('welcome').roomCode;
+  store.handleMessage(fug1.conn, fug1.sess, JSON.stringify({ type: 'joinRoom', roomCode, playerName: 'Team A' }));
+  store.handleMessage(fug2.conn, fug2.sess, JSON.stringify({ type: 'joinRoom', roomCode, playerName: 'Team B' }));
+  store.handleMessage(hunter.conn, hunter.sess, JSON.stringify({ type: 'assignRole', targetPlayerId: fug2.sess.playerId, role: 'fugitive' }));
+
+  let state = hunter.conn.lastOfType('stateSync').state;
+  assert.equal(state.players.filter((p) => p.role === 'fugitive').length, 2);
+
+  store.handleMessage(hunter.conn, hunter.sess, JSON.stringify({ type: 'startGame' }));
+  store.handleMessage(fug1.conn, fug1.sess, JSON.stringify({ type: 'updateLocation', latitude: 52.090, longitude: 5.120 }));
+  store.handleMessage(fug2.conn, fug2.sess, JSON.stringify({ type: 'updateLocation', latitude: 52.095, longitude: 5.130 }));
+
+  // Separate privacy: fug1 cannot see fug2's live location, hunter sees neither
+  assert.equal(fug1.conn.lastOfType('stateSync').state.players.find((p) => p.id === fug2.sess.playerId).lastLocation, null);
+  assert.equal(fug2.conn.lastOfType('stateSync').state.players.find((p) => p.id === fug1.sess.playerId).lastLocation, null);
+  const hunterState = hunter.conn.lastOfType('stateSync');
+  assert.equal(hunterState.fugitiveLiveLocation, null);
+  assert.equal(hunterState.state.pings.length, 2);
+  assert.ok(hunterState.state.pings.some((p) => p.playerName === 'Team A'));
+  assert.ok(hunterState.state.pings.some((p) => p.playerName === 'Team B'));
+
+  // Catch Team A -> game stays hunting, Team B cannot respond for Team A
+  store.handleMessage(hunter.conn, hunter.sess, JSON.stringify({ type: 'requestCatch', targetFugitiveId: fug1.sess.playerId }));
+  store.handleMessage(fug2.conn, fug2.sess, JSON.stringify({ type: 'respondCatch', accept: true }));
+  assert.ok(hunter.conn.lastOfType('stateSync').state.pendingCatch !== null);
+  store.handleMessage(fug1.conn, fug1.sess, JSON.stringify({ type: 'respondCatch', accept: true }));
+  state = hunter.conn.lastOfType('stateSync').state;
+  assert.equal(state.phase, 'hunting');
+  assert.equal(state.players.find((p) => p.id === fug1.sess.playerId).isCaught, true);
+
+  // Catch Team B -> now all fugitives caught -> hunters win!
+  store.handleMessage(hunter.conn, hunter.sess, JSON.stringify({ type: 'requestCatch', targetFugitiveId: fug2.sess.playerId }));
+  store.handleMessage(fug2.conn, fug2.sess, JSON.stringify({ type: 'respondCatch', accept: true }));
+  state = hunter.conn.lastOfType('stateSync').state;
+  assert.equal(state.phase, 'finished');
+  assert.equal(state.winner, 'hunters');
+  assert.equal(state.endReason, 'caught');
 });
