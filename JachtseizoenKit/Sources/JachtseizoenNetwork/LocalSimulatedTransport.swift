@@ -153,6 +153,22 @@ public actor LocalSimulatedTransport: GameTransport {
                 continuation.yield(.error("Handmatige ping kan alleen tijdens de jachtfase."))
             }
 
+        case .triggerChallenge:
+            guard var current = state else { return }
+            if let alert = engine.triggerChallenge(state: &current, at: simulation.simulatedClock) {
+                state = current
+                continuation.yield(.alert(alert))
+                emitState()
+            }
+
+        case .completeChallenge:
+            guard var current = state else { return }
+            if let alert = engine.completeChallenge(state: &current, byPlayerId: localPlayerId, at: simulation.simulatedClock) {
+                state = current
+                continuation.yield(.alert(alert))
+                emitState()
+            }
+
         case .requestCatch(let note, let location):
             guard var current = state else { return }
             guard let alert = engine.requestCatch(

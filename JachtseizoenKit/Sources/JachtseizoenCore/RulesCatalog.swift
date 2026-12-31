@@ -25,7 +25,7 @@ public enum RulesCatalog {
             ? "In dit spel ziet de vluchteling wél de live posities van de jagers."
             : "Klassieke StukTV-regel: de vluchteling ziet de jagers NIET op de kaart."
 
-        return [
+        var list = [
             RuleSection(
                 id: "doel",
                 systemImage: "target",
@@ -93,5 +93,23 @@ public enum RulesCatalog {
                 ]
             )
         ]
+
+        if settings.randomChallengesEnabled {
+            list.append(
+                RuleSection(
+                    id: "evas-opdrachten",
+                    systemImage: "theatermasks.fill",
+                    title: "7. Eva's random opdrachten",
+                    summary: "Bij elke GPS-ping krijgen jullie een keiharde random dierenopdracht!",
+                    bullets: [
+                        "Bijvoorbeeld: doe een haan, duif, hond of kat na — allemaal HEEL HARD!",
+                        "Tik op 'Uitgevoerd' zodra je hem hebt gedaan, of op 'Nieuwe' voor een andere opdracht.",
+                        "Hoe harder je hem doet, hoe groter de kans dat de anderen je horen!"
+                    ]
+                )
+            )
+        }
+
+        return list
     }
 }

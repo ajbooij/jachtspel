@@ -158,4 +158,36 @@ struct GameEngineTests {
         #expect(GeoMath.formatDuration(65) == "01:05")
         #expect(GeoMath.formatDuration(3665) == "01:01:05")
     }
+
+    @Test("Eva's regels preset zet 2u, 2m voorsprong, 5m ping en random opdrachten aan")
+    func evasRegelsPresetAndChallenges() {
+        let evas = GamePreset.evasRegels.settings
+        #expect(evas.gameDurationSeconds == 7200)
+        #expect(evas.headStartSeconds == 120)
+        #expect(evas.pingIntervalSeconds == 300)
+        #expect(evas.randomChallengesEnabled == true)
+
+        var state = engine.createSession(
+            roomCode: "EVA001",
+            hostId: "h1",
+            hostName: "Eva",
+            settings: evas,
+            now: baseDate
+        )
+        engine.join(state: &state, playerId: "f1", playerName: "Vlucht", preferredRole: .fugitive, now: baseDate)
+        engine.startGame(state: &state, at: baseDate, fugitiveLiveLocation: Coordinate(latitude: 52.0907, longitude: 5.1214))
+        #expect(state.phase == .headStart)
+        #expect(state.activeChallenge == nil)
+
+        // End of 2m headStart -> emits Ping #1 AND automatic random challenge
+        _ = engine.tick(state: &state, at: baseDate.addingTimeInterval(120), fugitiveLiveLocation: Coordinate(latitude: 52.0907, longitude: 5.1214))
+        #expect(state.phase == .hunting)
+        #expect(state.pings.count == 1)
+        #expect(state.activeChallenge != nil)
+        #expect(state.activeChallenge?.text.contains("HEEL HARD") == true)
+
+        _ = engine.completeChallenge(state: &state, byPlayerId: "f1", at: baseDate.addingTimeInterval(130))
+        #expect(state.activeChallenge?.completedByName == "Vlucht")
+        #expect(state.activeChallenge?.completedAt != nil)
+    }
 }

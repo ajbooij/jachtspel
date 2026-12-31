@@ -93,6 +93,7 @@
 
           <div class="preset-mini-row">
             <button class="mini-pill active" type="button" data-sim-preset="demoSneltest">Demo</button>
+            <button class="mini-pill" type="button" data-sim-preset="evasRegels">Eva's</button>
             <button class="mini-pill" type="button" data-sim-preset="snelPotje">1 uur</button>
             <button class="mini-pill" type="button" data-sim-preset="stukTVKlassiek">4 uur</button>
           </div>
@@ -169,6 +170,14 @@
             </span>
             <input id="toggle-show-hunters" type="checkbox">
           </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Random opdrachten (Eva's regels)</strong>
+              <small>Haan, duif, hond, kat — allemaal heel hard!</small>
+            </span>
+            <input id="toggle-random-challenges" type="checkbox">
+          </label>
         </section>
 
         <div id="lobby-footer" class="lobby-footer">
@@ -232,6 +241,17 @@
           <div id="reconnect-banner" class="reconnect-banner hidden">
             <span>⚠️ Verbinding verbroken</span>
             <button id="btn-reconnect" class="pill-btn pill-amber" type="button">Opnieuw verbinden</button>
+          </div>
+
+          <div id="challenge-card" class="challenge-card hidden">
+            <div class="challenge-head">
+              <span class="badge badge-purple">🎭 EVA'S OPDRACHT</span>
+              <div class="challenge-actions">
+                <button id="btn-complete-challenge" class="pill-btn pill-green-sm" type="button">✅ Uitgevoerd</button>
+                <button id="btn-next-challenge" class="pill-btn pill-purple-sm" type="button">🎲 Nieuwe</button>
+              </div>
+            </div>
+            <p id="challenge-text" class="challenge-text"></p>
           </div>
 
           <button id="pending-catch-banner" class="catch-banner hidden" type="button">

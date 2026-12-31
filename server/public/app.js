@@ -749,6 +749,10 @@ function renderLobby(s) {
   toggle.checked = Boolean(s.settings.showHuntersToFugitive);
   toggle.disabled = !host;
 
+  const challengeToggle = $('toggle-random-challenges');
+  challengeToggle.checked = Boolean(s.settings.randomChallengesEnabled);
+  challengeToggle.disabled = !host;
+
   const canStart = host && fugCount >= 1 && huntCount >= 1;
   $('btn-start-game').classList.toggle('hidden', !host);
   $('btn-start-game').disabled = !canStart;
@@ -807,6 +811,31 @@ function renderGameHudOnly() {
   });
 
   $('reconnect-banner').classList.toggle('hidden', appState.isSimulation || appState.connectionStatus !== 'disconnected');
+
+  // Eva's random challenge banner during hunting
+  const challengeCard = $('challenge-card');
+  if (s.phase === 'hunting' && s.settings.randomChallengesEnabled) {
+    challengeCard.classList.remove('hidden');
+    const ch = s.activeChallenge;
+    const completeBtn = $('btn-complete-challenge');
+    const nextBtn = $('btn-next-challenge');
+    const chText = $('challenge-text');
+    if (ch && !ch.completedAt) {
+      chText.textContent = ch.text;
+      completeBtn.classList.remove('hidden');
+      nextBtn.textContent = '🎲 Nieuwe';
+    } else if (ch && ch.completedAt) {
+      chText.textContent = `✅ Uitgevoerd door ${ch.completedByName}: ${ch.text}`;
+      completeBtn.classList.add('hidden');
+      nextBtn.textContent = '🎲 Nieuwe opdracht';
+    } else {
+      chText.textContent = 'Nog geen opdracht actief — trek er één of wacht op de volgende ping!';
+      completeBtn.classList.add('hidden');
+      nextBtn.textContent = '🎲 Trek opdracht';
+    }
+  } else {
+    challengeCard.classList.add('hidden');
+  }
 
   const pending = s.pendingCatch;
   $('pending-catch-banner').classList.toggle('hidden', !pending);
@@ -1414,6 +1443,22 @@ function bindEvents() {
       type: 'updateSettings',
       settings: { ...appState.session.settings, preset: null, showHuntersToFugitive: Boolean(e.target.checked) },
     });
+  });
+
+  $('toggle-random-challenges').addEventListener('change', (e) => {
+    if (!appState.session || !isLocalHost()) return;
+    sendMessage({
+      type: 'updateSettings',
+      settings: { ...appState.session.settings, preset: null, randomChallengesEnabled: Boolean(e.target.checked) },
+    });
+  });
+
+  $('btn-complete-challenge').addEventListener('click', () => {
+    sendMessage({ type: 'completeChallenge' });
+  });
+
+  $('btn-next-challenge').addEventListener('click', () => {
+    sendMessage({ type: 'triggerChallenge' });
   });
 
   $('btn-start-game').addEventListener('click', () => {

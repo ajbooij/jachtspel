@@ -347,6 +347,27 @@ public struct LobbyView: View {
                 }
                 .tint(JachtTheme.fugitiveOrange)
                 .disabled(!isHost)
+
+                Toggle(isOn: Binding(
+                    get: { settings.randomChallengesEnabled },
+                    set: { newValue in
+                        var copy = settings
+                        copy.preset = nil
+                        copy.randomChallengesEnabled = newValue
+                        viewModel.updateSettings(copy)
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Random opdrachten (Eva's regels)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text("Haan, duif, hond, kat — allemaal heel hard!")
+                            .font(.caption2)
+                            .foregroundStyle(JachtTheme.textMuted)
+                    }
+                }
+                .tint(Color(hex: 0xBF5AF2))
+                .disabled(!isHost)
             }
         }
     }

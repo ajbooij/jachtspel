@@ -39,6 +39,10 @@ public struct ActiveGameView: View {
                     reconnectBanner
                 }
 
+                if session.phase == .hunting && session.settings.randomChallengesEnabled {
+                    challengeCard(session.activeChallenge)
+                }
+
                 if let pending = session.pendingCatch {
                     pendingCatchBanner(pending)
                 }
@@ -251,6 +255,65 @@ public struct ActiveGameView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(JachtTheme.warningAmber.opacity(0.55), lineWidth: 1)
+        )
+    }
+
+    private func challengeCard(_ challenge: ChallengeRecord?) -> some View {
+        let purple = Color(hex: 0xBF5AF2)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                RoleBadge(text: "EVA'S OPDRACHT", color: purple, systemImage: "theatermasks.fill")
+                Spacer()
+                if let challenge, challenge.completedAt == nil {
+                    Button {
+                        viewModel.completeChallenge()
+                    } label: {
+                        Text("Uitgevoerd")
+                            .font(.caption2.weight(.black))
+                            .foregroundStyle(JachtTheme.successGreen)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(JachtTheme.successGreen.opacity(0.18))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    viewModel.triggerChallenge()
+                } label: {
+                    Text(challenge == nil ? "Trek opdracht" : "Nieuwe")
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(purple.opacity(0.28))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let challenge {
+                if let doneBy = challenge.completedByName {
+                    Text("✅ Uitgevoerd door \(doneBy): \(challenge.text)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(JachtTheme.textSecondary)
+                } else {
+                    Text(challenge.text)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                }
+            } else {
+                Text("Nog geen opdracht actief — trek er één of wacht op de volgende ping!")
+                    .font(.caption)
+                    .foregroundStyle(JachtTheme.textSecondary)
+            }
+        }
+        .padding(12)
+        .background(Color(hex: 0x1C1226).opacity(0.95))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(purple.opacity(0.55), lineWidth: 1.5)
         )
     }
 

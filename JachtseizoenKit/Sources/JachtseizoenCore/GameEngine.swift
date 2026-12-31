@@ -1,6 +1,21 @@
 import Foundation
 
 public struct GameEngine: Sendable {
+    public static let evasChallenges: [String] = [
+        "🐔 Doe een haan na — HEEL HARD! (Kukelekuuu!)",
+        "🕊️ Doe een duif na — HEEL HARD! (Roekoe! Roekoe!)",
+        "🐶 Doe een hond na — HEEL HARD! (Waf! Waf! Waf!)",
+        "🐱 Doe een kat na — HEEL HARD! (Miaaaauw!)",
+        "🐄 Doe een koe na — HEEL HARD! (Boooeee!)",
+        "🐑 Doe een schaap na — HEEL HARD! (Bèèèèh!)",
+        "🐴 Doe een paard na — HEEL HARD! (Hinniken!)",
+        "🦆 Doe een eend na — HEEL HARD! (Kwak! Kwak! Kwak!)",
+        "🦁 Doe een leeuw na — HEEL HARD! (Grrrrr-ROAR!)",
+        "🐸 Doe een kikker na — HEEL HARD! (Kwaak! Kwaak!)",
+        "🐷 Doe een varken na — HEEL HARD! (Knor! Knor!)",
+        "🐒 Doe een aap na — HEEL HARD! (Oe-oe-aa-aa!)"
+    ]
+
     public init() {}
 
     public func createSession(
@@ -100,6 +115,7 @@ public struct GameEngine: Sendable {
 
         state.pings = []
         state.pendingCatch = nil
+        state.activeChallenge = nil
         state.winner = nil
         state.endReason = nil
         state.finishedAt = nil
@@ -402,6 +418,46 @@ public struct GameEngine: Sendable {
             ? "Handmatige GPS-ping #\(index) verzonden."
             : "Nieuwe GPS-ping #\(index) ontvangen!"
         state.events.append(GameEvent(timestamp: now, kind: .ping, message: msg))
+        if state.settings.randomChallengesEnabled && state.phase == .hunting {
+            _ = triggerChallenge(state: &state, at: now)
+        }
         return record
+    }
+
+    @discardableResult
+    public func triggerChallenge(state: inout GameSessionState, at now: Date = Date()) -> GameAlert? {
+        guard state.phase == .hunting, state.settings.randomChallengesEnabled else { return nil }
+        let currentText = state.activeChallenge?.text
+        let candidates = Self.evasChallenges.filter { $0 != currentText }
+        let text = candidates.randomElement() ?? Self.evasChallenges[0]
+        state.activeChallenge = ChallengeRecord(text: text, issuedAt: now)
+        state.events.append(GameEvent(timestamp: now, kind: .challenge, message: "Nieuwe opdracht: \(text)"))
+        return GameAlert(title: "🎭 Eva's opdracht!", body: text, severity: .warning, timestamp: now)
+    }
+
+    @discardableResult
+    public func completeChallenge(
+        state: inout GameSessionState,
+        byPlayerId playerId: String,
+        at now: Date = Date()
+    ) -> GameAlert? {
+        guard state.phase == .hunting,
+              var challenge = state.activeChallenge,
+              challenge.completedAt == nil,
+              let player = state.players.first(where: { $0.id == playerId }) else {
+            return nil
+        }
+        challenge.completedByName = player.name
+        challenge.completedAt = now
+        state.activeChallenge = challenge
+        state.events.append(
+            GameEvent(timestamp: now, kind: .challenge, message: "\(player.name) heeft de opdracht uitgevoerd: \(challenge.text)")
+        )
+        return GameAlert(
+            title: "Opdracht uitgevoerd!",
+            body: "\(player.name) heeft hem keihard gedaan!",
+            severity: .success,
+            timestamp: now
+        )
     }
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jachtseizoen-v4';
+const CACHE_NAME = 'jachtseizoen-v5';
 const APP_SHELL = [
   '/',
   '/index.html',

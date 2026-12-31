@@ -174,11 +174,14 @@ public struct HomeView: View {
                 }
 
                 HStack(spacing: 8) {
-                    ForEach([GamePreset.demoSneltest, .snelPotje, .stukTVKlassiek]) { preset in
+                    ForEach([GamePreset.demoSneltest, .evasRegels, .snelPotje, .stukTVKlassiek]) { preset in
                         Button {
                             selectedSimPreset = preset
                         } label: {
-                            Text(preset == .demoSneltest ? "Demo" : (preset == .snelPotje ? "1 uur" : "4 uur"))
+                            Text(
+                                preset == .demoSneltest ? "Demo"
+                                : (preset == .evasRegels ? "Eva's" : (preset == .snelPotje ? "1 uur" : "4 uur"))
+                            )
                                 .font(.caption.weight(.bold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)

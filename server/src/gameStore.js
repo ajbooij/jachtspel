@@ -11,8 +11,24 @@ export const DEFAULT_SETTINGS = {
   catchRadiusMeters: 50,
   maxVehicleMinutes: 20,
   showHuntersToFugitive: false,
+  randomChallengesEnabled: false,
   preset: 'stukTVKlassiek',
 };
+
+export const EVAS_CHALLENGES = [
+  '🐔 Doe een haan na — HEEL HARD! (Kukelekuuu!)',
+  '🕊️ Doe een duif na — HEEL HARD! (Roekoe! Roekoe!)',
+  '🐶 Doe een hond na — HEEL HARD! (Waf! Waf! Waf!)',
+  '🐱 Doe een kat na — HEEL HARD! (Miaaaauw!)',
+  '🐄 Doe een koe na — HEEL HARD! (Boooeee!)',
+  '🐑 Doe een schaap na — HEEL HARD! (Bèèèèh!)',
+  '🐴 Doe een paard na — HEEL HARD! (Hinniken!)',
+  '🦆 Doe een eend na — HEEL HARD! (Kwak! Kwak! Kwak!)',
+  '🦁 Doe een leeuw na — HEEL HARD! (Grrrrr-ROAR!)',
+  '🐸 Doe een kikker na — HEEL HARD! (Kwaak! Kwaak!)',
+  '🐷 Doe een varken na — HEEL HARD! (Knor! Knor!)',
+  '🐒 Doe een aap na — HEEL HARD! (Oe-oe-aa-aa!)',
+];
 
 function generateRoomCode(existingRooms) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -42,6 +58,7 @@ const ALLOWED_PRESETS = new Set([
   'stukTVKlassiek',
   'kortAvondspel',
   'snelPotje',
+  'evasRegels',
   'demoSneltest',
 ]);
 
@@ -84,6 +101,9 @@ function sanitizeSettings(input = {}, fallback = DEFAULT_SETTINGS, allowClearPre
     showHuntersToFugitive: typeof input.showHuntersToFugitive === 'boolean'
       ? input.showHuntersToFugitive
       : fallback.showHuntersToFugitive,
+    randomChallengesEnabled: typeof input.randomChallengesEnabled === 'boolean'
+      ? input.randomChallengesEnabled
+      : Boolean(fallback.randomChallengesEnabled),
     preset,
   };
 }
@@ -186,6 +206,7 @@ export class GameStore {
         coordinate: { ...p.coordinate },
       })),
       pendingCatch: room.pendingCatch ? { ...room.pendingCatch } : null,
+      activeChallenge: room.activeChallenge ? { ...room.activeChallenge } : null,
       events: room.events.slice(-50).map((e) => ({ ...e })),
       startedAt: room.startedAt,
       headStartEndsAt: room.headStartEndsAt,
@@ -263,7 +284,37 @@ export class GameStore {
     room.pings.push(ping);
     const label = isManual ? `Handmatige GPS-ping #${index} verzonden.` : `Nieuwe GPS-ping #${index} ontvangen!`;
     appendEvent(room, 'ping', label, nowMs);
+    if (room.settings.randomChallengesEnabled && room.phase === 'hunting') {
+      this.issueRandomChallenge(room, nowMs);
+    }
     return ping;
+  }
+
+  issueRandomChallenge(room, nowMs = this.nowFn()) {
+    if (!Array.isArray(room.usedChallengeIndices)) {
+      room.usedChallengeIndices = [];
+    }
+    if (room.usedChallengeIndices.length >= EVAS_CHALLENGES.length) {
+      room.usedChallengeIndices = [];
+    }
+    const available = [];
+    for (let i = 0; i < EVAS_CHALLENGES.length; i += 1) {
+      if (!room.usedChallengeIndices.includes(i)) available.push(i);
+    }
+    const chosenIndex = available[Math.floor(Math.random() * available.length)];
+    room.usedChallengeIndices.push(chosenIndex);
+    const text = EVAS_CHALLENGES[chosenIndex];
+
+    room.activeChallenge = {
+      id: randomUUID(),
+      text,
+      issuedAt: nowMs,
+      completedByName: null,
+      completedAt: null,
+    };
+    appendEvent(room, 'challenge', `Nieuwe opdracht: ${text}`, nowMs);
+    this.broadcastAlert(room, makeAlert("🎭 Eva's opdracht!", text, 'warning', nowMs));
+    return room.activeChallenge;
   }
 
   handleMessage(conn, session, rawMessage) {
@@ -303,6 +354,12 @@ export class GameStore {
         break;
       case 'triggerManualPing':
         this._handleTriggerManualPing(conn, session, nowMs);
+        break;
+      case 'triggerChallenge':
+        this._handleTriggerChallenge(conn, session, nowMs);
+        break;
+      case 'completeChallenge':
+        this._handleCompleteChallenge(conn, session, nowMs);
         break;
       case 'requestCatch':
         this._handleRequestCatch(conn, session, message, nowMs);
@@ -369,6 +426,8 @@ export class GameStore {
       connections: new Map([[playerId, conn]]),
       pings: [],
       pendingCatch: null,
+      activeChallenge: null,
+      usedChallengeIndices: [],
       events: [],
       startedAt: null,
       headStartEndsAt: null,
@@ -551,6 +610,8 @@ export class GameStore {
 
     room.pings = [];
     room.pendingCatch = null;
+    room.activeChallenge = null;
+    room.usedChallengeIndices = [];
     room.winner = null;
     room.endReason = null;
     room.finishedAt = null;
@@ -672,6 +733,49 @@ export class GameStore {
     this.broadcastAlert(
       room,
       makeAlert('Handmatige GPS-ping!', `Ping #${ping.index} staat nu op de kaart.`, 'warning', nowMs),
+    );
+    this.broadcastState(room);
+  }
+
+  _handleTriggerChallenge(conn, session, nowMs) {
+    const ctx = this._requireRoom(conn, session);
+    if (!ctx) return;
+    const { room } = ctx;
+
+    if (room.phase !== 'hunting') {
+      this.sendError(conn, 'Opdrachten kunnen alleen tijdens de jachtfase.');
+      return;
+    }
+    if (!room.settings.randomChallengesEnabled) {
+      this.sendError(conn, "Random opdrachten staan uit in dit spel.");
+      return;
+    }
+
+    room.lastActivityAt = nowMs;
+    this.issueRandomChallenge(room, nowMs);
+    this.broadcastState(room);
+  }
+
+  _handleCompleteChallenge(conn, session, nowMs) {
+    const ctx = this._requireRoom(conn, session);
+    if (!ctx) return;
+    const { room, player } = ctx;
+
+    if (room.phase !== 'hunting' || !room.activeChallenge) {
+      this.sendError(conn, 'Er is geen actieve opdracht.');
+      return;
+    }
+    if (room.activeChallenge.completedAt !== null) {
+      return;
+    }
+
+    room.lastActivityAt = nowMs;
+    room.activeChallenge.completedByName = player.name;
+    room.activeChallenge.completedAt = nowMs;
+    appendEvent(room, 'challenge', `${player.name} heeft de opdracht uitgevoerd: ${room.activeChallenge.text}`, nowMs);
+    this.broadcastAlert(
+      room,
+      makeAlert('Opdracht uitgevoerd!', `${player.name} heeft hem keihard gedaan!`, 'success', nowMs),
     );
     this.broadcastState(room);
   }

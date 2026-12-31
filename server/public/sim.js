@@ -14,6 +14,21 @@ export const UTRECHT_ROUTE = [
   { latitude: 52.0947, longitude: 5.1165, accuracyMeters: 8 }, // Janskerkhof / Drift
 ];
 
+export const EVAS_CHALLENGES = [
+  '🐔 Doe een haan na — HEEL HARD! (Kukelekuuu!)',
+  '🕊️ Doe een duif na — HEEL HARD! (Roekoe! Roekoe!)',
+  '🐶 Doe een hond na — HEEL HARD! (Waf! Waf! Waf!)',
+  '🐱 Doe een kat na — HEEL HARD! (Miaaaauw!)',
+  '🐄 Doe een koe na — HEEL HARD! (Boooeee!)',
+  '🐑 Doe een schaap na — HEEL HARD! (Bèèèèh!)',
+  '🐴 Doe een paard na — HEEL HARD! (Hinniken!)',
+  '🦆 Doe een eend na — HEEL HARD! (Kwak! Kwak! Kwak!)',
+  '🦁 Doe een leeuw na — HEEL HARD! (Grrrrr-ROAR!)',
+  '🐸 Doe een kikker na — HEEL HARD! (Kwaak! Kwaak!)',
+  '🐷 Doe een varken na — HEEL HARD! (Knor! Knor!)',
+  '🐒 Doe een aap na — HEEL HARD! (Oe-oe-aa-aa!)',
+];
+
 export const PRESETS = [
   {
     id: 'stukTVKlassiek',
@@ -26,6 +41,7 @@ export const PRESETS = [
       catchRadiusMeters: 50,
       maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
+      randomChallengesEnabled: false,
       preset: 'stukTVKlassiek',
     },
   },
@@ -40,6 +56,7 @@ export const PRESETS = [
       catchRadiusMeters: 50,
       maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
+      randomChallengesEnabled: false,
       preset: 'kortAvondspel',
     },
   },
@@ -54,7 +71,23 @@ export const PRESETS = [
       catchRadiusMeters: 50,
       maxVehicleMinutes: 15,
       showHuntersToFugitive: false,
+      randomChallengesEnabled: false,
       preset: 'snelPotje',
+    },
+  },
+  {
+    id: 'evasRegels',
+    name: "Eva's regels",
+    subtitle: '2u • 2m voorsprong • ping 5m • 🐔 opdrachten',
+    settings: {
+      gameDurationSeconds: 7200,
+      headStartSeconds: 120,
+      pingIntervalSeconds: 300,
+      catchRadiusMeters: 50,
+      maxVehicleMinutes: 20,
+      showHuntersToFugitive: false,
+      randomChallengesEnabled: true,
+      preset: 'evasRegels',
     },
   },
   {
@@ -68,6 +101,7 @@ export const PRESETS = [
       catchRadiusMeters: 60,
       maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
+      randomChallengesEnabled: false,
       preset: 'demoSneltest',
     },
   },
@@ -168,7 +202,7 @@ export function getRuleSections(settings) {
     ? 'In dit spel ziet de vluchteling wél de live posities van de jagers.'
     : 'Klassieke StukTV-regel: de vluchteling ziet de jagers NIET op de kaart.';
 
-  return [
+  const sections = [
     {
       title: '1. Doel van het spel',
       summary: `Eén vluchteling probeert uit handen te blijven van de jagers gedurende ${total}.`,
@@ -224,6 +258,20 @@ export function getRuleSections(settings) {
       ],
     },
   ];
+
+  if (settings.randomChallengesEnabled) {
+    sections.push({
+      title: "7. Eva's random opdrachten 🐔",
+      summary: 'Bij elke GPS-ping krijgen jullie een keiharde random dierenopdracht!',
+      bullets: [
+        'Voorbeelden: doe een haan, duif, hond of kat na — allemaal HEEL HARD!',
+        "Tik op 'Uitgevoerd' zodra je hem hebt gedaan, of op 'Nieuwe' voor een andere opdracht.",
+        'Hoe harder je hem doet, hoe groter de kans dat de anderen je horen!',
+      ],
+    });
+  }
+
+  return sections;
 }
 
 function uid() {
@@ -260,6 +308,8 @@ export class LocalSimulatedClient {
       players.push({ id: 'ai-hunter-2', name: 'Daan (AI)', role: 'hunter', isHost: false, isConnected: true, lastLocation: null });
     }
 
+    this.usedChallengeIndices = [];
+
     this.state = {
       roomCode: 'SIMUL1',
       phase: 'lobby',
@@ -267,6 +317,7 @@ export class LocalSimulatedClient {
       players,
       pings: [],
       pendingCatch: null,
+      activeChallenge: null,
       events: [{ id: uid(), timestamp: this.clockMs, kind: 'system', message: `${playerName} startte de simulatiemodus.` }],
       startedAt: null,
       headStartEndsAt: null,
@@ -336,6 +387,8 @@ export class LocalSimulatedClient {
         this._setupPositions();
         this.state.pings = [];
         this.state.pendingCatch = null;
+        this.state.activeChallenge = null;
+        this.usedChallengeIndices = [];
         this.state.winner = null;
         this.state.endReason = null;
         this.state.finishedAt = null;
@@ -365,6 +418,22 @@ export class LocalSimulatedClient {
         if (this.state.phase === 'hunting') {
           const ping = this._appendPing(true);
           this._emitAlert('Handmatige GPS-ping!', `Ping #${ping.index} staat nu op de kaart.`, 'warning');
+          this._emitState();
+        }
+        break;
+      case 'triggerChallenge':
+        if (this.state.phase === 'hunting' && this.state.settings.randomChallengesEnabled) {
+          this._issueChallenge();
+          this._emitState();
+        }
+        break;
+      case 'completeChallenge':
+        if (this.state.phase === 'hunting' && this.state.activeChallenge && !this.state.activeChallenge.completedAt) {
+          const local = this.state.players.find((p) => p.id === this.localPlayerId);
+          this.state.activeChallenge.completedByName = local?.name || 'Speler';
+          this.state.activeChallenge.completedAt = this.clockMs;
+          this._emitEvent('challenge', `${this.state.activeChallenge.completedByName} voerde de opdracht uit!`);
+          this._emitAlert('Opdracht uitgevoerd!', 'Lekker bezig — keihard gedaan!', 'success');
           this._emitState();
         }
         break;
@@ -596,7 +665,33 @@ export class LocalSimulatedClient {
     };
     this.state.pings.push(ping);
     this._emitEvent('ping', isManual ? `Handmatige GPS-ping #${index} verzonden.` : `Nieuwe GPS-ping #${index} ontvangen!`);
+    if (this.state.settings.randomChallengesEnabled && this.state.phase === 'hunting') {
+      this._issueChallenge();
+    }
     return ping;
+  }
+
+  _issueChallenge() {
+    if (this.usedChallengeIndices.length >= EVAS_CHALLENGES.length) {
+      this.usedChallengeIndices = [];
+    }
+    const available = [];
+    for (let i = 0; i < EVAS_CHALLENGES.length; i += 1) {
+      if (!this.usedChallengeIndices.includes(i)) available.push(i);
+    }
+    const chosen = available[Math.floor(Math.random() * available.length)];
+    this.usedChallengeIndices.push(chosen);
+    const text = EVAS_CHALLENGES[chosen];
+    this.state.activeChallenge = {
+      id: uid(),
+      text,
+      issuedAt: this.clockMs,
+      completedByName: null,
+      completedAt: null,
+    };
+    this._emitEvent('challenge', `Nieuwe opdracht: ${text}`);
+    this._emitAlert("🎭 Eva's opdracht!", text, 'warning');
+    return this.state.activeChallenge;
   }
 
   _resolveCatch(accept, byId, forceByHost) {
@@ -653,6 +748,7 @@ export class LocalSimulatedClient {
         players,
         pings: this.state.pings.map((p) => ({ ...p, coordinate: { ...p.coordinate } })),
         pendingCatch: this.state.pendingCatch ? { ...this.state.pendingCatch } : null,
+        activeChallenge: this.state.activeChallenge ? { ...this.state.activeChallenge } : null,
         events: this.state.events.slice(-50).map((e) => ({ ...e })),
       },
     });

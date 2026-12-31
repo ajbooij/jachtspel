@@ -530,3 +530,56 @@ test('WebSocket ping returns pong keep-alive with timestamp', async () => {
     await app.stop();
   }
 });
+
+test("Eva's regels preset issues random challenge on ping and supports trigger/complete", async () => {
+  const app = createJachtseizoenServer({ port: 0, host: '127.0.0.1', tickIntervalMs: 5000 });
+  const addr = await app.start();
+  try {
+    const { host, guest, guestJoinState } = await setupRoom(addr.port, {
+      gameDurationSeconds: 7200,
+      headStartSeconds: 0,
+      pingIntervalSeconds: 300,
+      catchRadiusMeters: 50,
+      maxVehicleMinutes: 20,
+      showHuntersToFugitive: false,
+      randomChallengesEnabled: true,
+      preset: 'evasRegels',
+    });
+
+    assert.equal(guestJoinState.state.settings.preset, 'evasRegels');
+    assert.equal(guestJoinState.state.settings.gameDurationSeconds, 7200);
+    assert.equal(guestJoinState.state.settings.pingIntervalSeconds, 300);
+    assert.equal(guestJoinState.state.settings.randomChallengesEnabled, true);
+    assert.equal(guestJoinState.state.activeChallenge, null);
+
+    // Start hunting and send fugitive GPS fix -> triggers Ping #1 + automatic random challenge
+    host.send({ type: 'startGame' });
+    await host.waitFor((m) => m.type === 'stateSync' && m.state.phase === 'hunting');
+    guest.send({ type: 'updateLocation', latitude: 52.0907, longitude: 5.1214, accuracyMeters: 5 });
+
+    const pinged = await host.waitFor(
+      (m) => m.type === 'stateSync' && m.state.pings.length === 1 && m.state.activeChallenge !== null,
+    );
+    const firstChallengeId = pinged.state.activeChallenge.id;
+    assert.ok(pinged.state.activeChallenge.text.includes('HEEL HARD'));
+
+    // Complete challenge
+    guest.send({ type: 'completeChallenge' });
+    const completed = await host.waitFor(
+      (m) => m.type === 'stateSync' && m.state.activeChallenge?.completedByName === 'Lisa',
+    );
+    assert.ok(completed.state.activeChallenge.completedAt !== null);
+
+    // Trigger a new random challenge manually
+    host.send({ type: 'triggerChallenge' });
+    const rerolled = await guest.waitFor(
+      (m) => m.type === 'stateSync' && m.state.activeChallenge && m.state.activeChallenge.id !== firstChallengeId,
+    );
+    assert.equal(rerolled.state.activeChallenge.completedByName, null);
+
+    host.close();
+    guest.close();
+  } finally {
+    await app.stop();
+  }
+});

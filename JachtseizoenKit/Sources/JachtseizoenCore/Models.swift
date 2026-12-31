@@ -92,6 +92,7 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
     case stukTVKlassiek
     case kortAvondspel
     case snelPotje
+    case evasRegels
     case demoSneltest
 
     public var id: String { rawValue }
@@ -101,6 +102,7 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
         case .stukTVKlassiek: return "StukTV Klassiek"
         case .kortAvondspel: return "Kort Avondspel"
         case .snelPotje: return "Snel Potje"
+        case .evasRegels: return "Eva's regels"
         case .demoSneltest: return "Demo / Sneltest"
         }
     }
@@ -110,6 +112,7 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
         case .stukTVKlassiek: return "4u • 20m voorsprong • ping elke 10m"
         case .kortAvondspel: return "2u • 15m voorsprong • ping elke 7m"
         case .snelPotje: return "1u • 10m voorsprong • ping elke 5m"
+        case .evasRegels: return "2u • 2m voorsprong • ping 5m • opdrachten"
         case .demoSneltest: return "10m • 30s voorsprong • ping elke 20s"
         }
     }
@@ -124,6 +127,7 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 catchRadiusMeters: 50,
                 maxVehicleMinutes: 20,
                 showHuntersToFugitive: false,
+                randomChallengesEnabled: false,
                 preset: .stukTVKlassiek
             )
         case .kortAvondspel:
@@ -134,6 +138,7 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 catchRadiusMeters: 50,
                 maxVehicleMinutes: 20,
                 showHuntersToFugitive: false,
+                randomChallengesEnabled: false,
                 preset: .kortAvondspel
             )
         case .snelPotje:
@@ -144,7 +149,19 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 catchRadiusMeters: 50,
                 maxVehicleMinutes: 15,
                 showHuntersToFugitive: false,
+                randomChallengesEnabled: false,
                 preset: .snelPotje
+            )
+        case .evasRegels:
+            return GameSettings(
+                gameDurationSeconds: 7200,
+                headStartSeconds: 120,
+                pingIntervalSeconds: 300,
+                catchRadiusMeters: 50,
+                maxVehicleMinutes: 20,
+                showHuntersToFugitive: false,
+                randomChallengesEnabled: true,
+                preset: .evasRegels
             )
         case .demoSneltest:
             return GameSettings(
@@ -154,6 +171,7 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 catchRadiusMeters: 60,
                 maxVehicleMinutes: 20,
                 showHuntersToFugitive: false,
+                randomChallengesEnabled: false,
                 preset: .demoSneltest
             )
         }
@@ -167,7 +185,19 @@ public struct GameSettings: Codable, Sendable, Equatable {
     public var catchRadiusMeters: Int
     public var maxVehicleMinutes: Int
     public var showHuntersToFugitive: Bool
+    public var randomChallengesEnabled: Bool
     public var preset: GamePreset?
+
+    private enum CodingKeys: String, CodingKey {
+        case gameDurationSeconds
+        case headStartSeconds
+        case pingIntervalSeconds
+        case catchRadiusMeters
+        case maxVehicleMinutes
+        case showHuntersToFugitive
+        case randomChallengesEnabled
+        case preset
+    }
 
     public init(
         gameDurationSeconds: Int = 14400,
@@ -176,6 +206,7 @@ public struct GameSettings: Codable, Sendable, Equatable {
         catchRadiusMeters: Int = 50,
         maxVehicleMinutes: Int = 20,
         showHuntersToFugitive: Bool = false,
+        randomChallengesEnabled: Bool = false,
         preset: GamePreset? = .stukTVKlassiek
     ) {
         self.gameDurationSeconds = gameDurationSeconds
@@ -184,7 +215,20 @@ public struct GameSettings: Codable, Sendable, Equatable {
         self.catchRadiusMeters = catchRadiusMeters
         self.maxVehicleMinutes = maxVehicleMinutes
         self.showHuntersToFugitive = showHuntersToFugitive
+        self.randomChallengesEnabled = randomChallengesEnabled
         self.preset = preset
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.gameDurationSeconds = try container.decode(Int.self, forKey: .gameDurationSeconds)
+        self.headStartSeconds = try container.decode(Int.self, forKey: .headStartSeconds)
+        self.pingIntervalSeconds = try container.decode(Int.self, forKey: .pingIntervalSeconds)
+        self.catchRadiusMeters = try container.decode(Int.self, forKey: .catchRadiusMeters)
+        self.maxVehicleMinutes = try container.decode(Int.self, forKey: .maxVehicleMinutes)
+        self.showHuntersToFugitive = try container.decode(Bool.self, forKey: .showHuntersToFugitive)
+        self.randomChallengesEnabled = try container.decodeIfPresent(Bool.self, forKey: .randomChallengesEnabled) ?? false
+        self.preset = try container.decodeIfPresent(GamePreset.self, forKey: .preset)
     }
 
     public static let stukTVDefault = GamePreset.stukTVKlassiek.settings
@@ -262,10 +306,33 @@ public struct CatchRequest: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public struct ChallengeRecord: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var text: String
+    public var issuedAt: Date
+    public var completedByName: String?
+    public var completedAt: Date?
+
+    public init(
+        id: String = UUID().uuidString,
+        text: String,
+        issuedAt: Date,
+        completedByName: String? = nil,
+        completedAt: Date? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.issuedAt = issuedAt
+        self.completedByName = completedByName
+        self.completedAt = completedAt
+    }
+}
+
 public struct GameEvent: Codable, Sendable, Equatable, Identifiable {
     public enum EventKind: String, Codable, Sendable, Equatable {
         case system
         case ping
+        case challenge
         case catchRequested
         case catchRejected
         case caught
@@ -326,6 +393,7 @@ public struct GameSessionState: Codable, Sendable, Equatable {
     public var players: [Player]
     public var pings: [PingRecord]
     public var pendingCatch: CatchRequest?
+    public var activeChallenge: ChallengeRecord?
     public var events: [GameEvent]
     public var startedAt: Date?
     public var headStartEndsAt: Date?
@@ -342,6 +410,7 @@ public struct GameSessionState: Codable, Sendable, Equatable {
         players: [Player] = [],
         pings: [PingRecord] = [],
         pendingCatch: CatchRequest? = nil,
+        activeChallenge: ChallengeRecord? = nil,
         events: [GameEvent] = [],
         startedAt: Date? = nil,
         headStartEndsAt: Date? = nil,
@@ -357,6 +426,7 @@ public struct GameSessionState: Codable, Sendable, Equatable {
         self.players = players
         self.pings = pings
         self.pendingCatch = pendingCatch
+        self.activeChallenge = activeChallenge
         self.events = events
         self.startedAt = startedAt
         self.headStartEndsAt = headStartEndsAt

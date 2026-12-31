@@ -189,6 +189,7 @@ html, body {
 .badge-amber { color: var(--amber); background: rgba(255, 214, 10, 0.15); border-color: rgba(255, 214, 10, 0.35); }
 .badge-red { color: var(--red); background: rgba(255, 45, 85, 0.16); border-color: rgba(255, 45, 85, 0.40); }
 .badge-green { color: var(--green); background: rgba(48, 209, 88, 0.15); border-color: rgba(48, 209, 88, 0.35); }
+.badge-purple { color: #D89CFF; background: rgba(191, 90, 242, 0.20); border-color: rgba(191, 90, 242, 0.45); }
 .badge-group { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* Inputs & Buttons */
@@ -263,6 +264,8 @@ html, body {
 .pill-orange { background: rgba(255, 90, 31, 0.20); color: var(--orange); border: 1px solid rgba(255, 90, 31, 0.4); }
 .pill-cyan-sm { background: rgba(0, 212, 255, 0.18); color: var(--cyan); padding: 5px 10px; font-size: 11px; }
 .pill-red-sm { background: rgba(255, 45, 85, 0.20); color: var(--red); padding: 5px 10px; font-size: 11px; }
+.pill-green-sm { background: rgba(48, 209, 88, 0.20); color: var(--green); border: 1px solid rgba(48, 209, 88, 0.45); padding: 5px 10px; font-size: 11px; }
+.pill-purple-sm { background: rgba(191, 90, 242, 0.22); color: #E2B3FF; border: 1px solid rgba(191, 90, 242, 0.45); padding: 5px 10px; font-size: 11px; }
 
 .icon-btn {
   background: transparent;
@@ -331,7 +334,7 @@ html, body {
 
 .preset-mini-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
 }
 
@@ -634,8 +637,42 @@ html, body {
   pointer-events: none;
 }
 
-.hud-card, .sim-strip, .reconnect-banner, .catch-banner, .distance-strip, .action-bar {
+.hud-card, .sim-strip, .reconnect-banner, .challenge-card, .catch-banner, .distance-strip, .action-bar {
   pointer-events: auto;
+}
+
+.challenge-card {
+  background: rgba(28, 18, 38, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1.5px solid rgba(191, 90, 242, 0.58);
+  border-radius: 16px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 8px 22px rgba(191, 90, 242, 0.22);
+}
+
+.challenge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.challenge-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.challenge-text {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.35;
+  color: #FFFFFF;
 }
 
 .hud-card {

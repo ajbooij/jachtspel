@@ -343,6 +343,14 @@ public final class AppViewModel {
         Task { await send(.triggerManualPing) }
     }
 
+    public func triggerChallenge() {
+        Task { await send(.triggerChallenge) }
+    }
+
+    public func completeChallenge() {
+        Task { await send(.completeChallenge) }
+    }
+
     public func requestCatch(note: String) {
         let loc = viewerCoordinate
         Task { await send(.requestCatch(note: note, location: loc)) }

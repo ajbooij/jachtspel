@@ -52,6 +52,8 @@ public enum ClientMessage: Sendable, Equatable {
     case startGame(allowSinglePlayer: Bool)
     case updateLocation(coordinate: Coordinate)
     case triggerManualPing
+    case triggerChallenge
+    case completeChallenge
     case requestCatch(note: String?, location: Coordinate?)
     case respondCatch(accept: Bool, forceByHost: Bool)
     case endGame
@@ -105,6 +107,10 @@ extension ClientMessage: Codable {
             try container.encodeIfPresent(coordinate.accuracyMeters, forKey: .accuracyMeters)
         case .triggerManualPing:
             try container.encode("triggerManualPing", forKey: .type)
+        case .triggerChallenge:
+            try container.encode("triggerChallenge", forKey: .type)
+        case .completeChallenge:
+            try container.encode("completeChallenge", forKey: .type)
         case .requestCatch(let note, let location):
             try container.encode("requestCatch", forKey: .type)
             try container.encodeIfPresent(note, forKey: .note)
@@ -156,6 +162,10 @@ extension ClientMessage: Codable {
             self = .updateLocation(coordinate: coord)
         case "triggerManualPing":
             self = .triggerManualPing
+        case "triggerChallenge":
+            self = .triggerChallenge
+        case "completeChallenge":
+            self = .completeChallenge
         case "requestCatch":
             let lat = try container.decodeIfPresent(Double.self, forKey: .latitude)
             let lon = try container.decodeIfPresent(Double.self, forKey: .longitude)
