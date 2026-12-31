@@ -515,3 +515,18 @@ test('Blocks path traversal attempts outside public directory', async () => {
     await app.stop();
   }
 });
+
+test('WebSocket ping returns pong keep-alive with timestamp', async () => {
+  const app = createJachtseizoenServer({ port: 0, host: '127.0.0.1', tickIntervalMs: 5000 });
+  const addr = await app.start();
+  try {
+    const client = await connectClient(addr.port);
+    client.send({ type: 'ping' });
+    const pong = await client.waitFor((m) => m.type === 'pong');
+    assert.equal(pong.type, 'pong');
+    assert.equal(typeof pong.timestamp, 'number');
+    client.close();
+  } finally {
+    await app.stop();
+  }
+});

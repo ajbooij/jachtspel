@@ -66,7 +66,7 @@ public final class AppViewModel {
 
     public init() {
         self.playerName = UserDefaults.standard.string(forKey: Self.playerNameKey) ?? "Speler"
-        self.serverURLString = UserDefaults.standard.string(forKey: Self.serverURLKey) ?? "ws://localhost:8765/ws"
+        self.serverURLString = UserDefaults.standard.string(forKey: Self.serverURLKey) ?? "wss://jachtspel.onrender.com/ws"
         self.lastRoomCode = UserDefaults.standard.string(forKey: Self.lastRoomCodeKey)
         self.lastPlayerId = UserDefaults.standard.string(forKey: Self.lastPlayerIdKey)
 

@@ -41,6 +41,13 @@ const appState = {
   uiTimer: null,
   audioCtx: null,
   historyTab: 'pings',
+  heartbeatTimer: null,
+  reconnectTimer: null,
+  reconnectAttempt: 0,
+  lastInitialPayload: null,
+  wakeRetryDone: false,
+  renderedCatchKey: null,
+  lastRadiusUpdateMs: 0,
 };
 
 // DOM references
@@ -54,6 +61,7 @@ const views = {
 
 let gameMap = null;
 let gameMapLayers = null;
+let searchCircleLayer = null;
 let gameoverMap = null;
 let gameoverLayers = null;
 
@@ -170,8 +178,18 @@ function releaseWakeLock() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && appState.session && (appState.session.phase === 'headStart' || appState.session.phase === 'hunting')) {
+  if (document.visibilityState !== 'visible') return;
+  if (appState.session && (appState.session.phase === 'headStart' || appState.session.phase === 'hunting')) {
     acquireWakeLock();
+  }
+  if (!appState.isSimulation && appState.session && appState.connectionStatus === 'disconnected') {
+    attemptAutoReconnect(true);
+  }
+});
+
+window.addEventListener('online', () => {
+  if (!appState.isSimulation && appState.session && appState.connectionStatus === 'disconnected') {
+    attemptAutoReconnect(true);
   }
 });
 
@@ -257,8 +275,70 @@ function clearResumeCredentials() {
   localStorage.removeItem(STORAGE_KEYS.lastPlayerId);
 }
 
-function connectOnline(initialPayload) {
-  leaveSession(false);
+function startHeartbeat(ws) {
+  stopHeartbeat();
+  appState.heartbeatTimer = setInterval(() => {
+    if (appState.ws === ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'ping' }));
+    }
+  }, 25000);
+}
+
+function stopHeartbeat() {
+  if (appState.heartbeatTimer) {
+    clearInterval(appState.heartbeatTimer);
+    appState.heartbeatTimer = null;
+  }
+}
+
+function cancelAutoReconnect() {
+  if (appState.reconnectTimer) {
+    clearTimeout(appState.reconnectTimer);
+    appState.reconnectTimer = null;
+  }
+  appState.reconnectAttempt = 0;
+}
+
+function attemptAutoReconnect(immediate = false) {
+  if (appState.isSimulation || appState.manualClose || !appState.session) return;
+  const code = appState.session.roomCode || appState.lastRoomCode;
+  const pid = appState.localPlayerId || appState.lastPlayerId;
+  if (!code || !pid) return;
+  if (appState.connectionStatus === 'connecting') return;
+
+  if (appState.reconnectTimer) {
+    if (!immediate) return;
+    clearTimeout(appState.reconnectTimer);
+    appState.reconnectTimer = null;
+  }
+
+  const delays = [1500, 3000, 5000, 8000];
+  const delay = immediate ? 0 : delays[Math.min(appState.reconnectAttempt, delays.length - 1)];
+  appState.reconnectAttempt += 1;
+  appState.reconnectTimer = setTimeout(() => {
+    appState.reconnectTimer = null;
+    if (appState.isSimulation || appState.manualClose || !appState.session) return;
+    connectOnline(
+      { type: 'joinRoom', roomCode: code, playerName: cleanName(), playerId: pid },
+      { preserveSession: true },
+    );
+  }, delay);
+}
+
+function connectOnline(initialPayload, { preserveSession = false, isWakeRetry = false } = {}) {
+  if (!preserveSession) {
+    leaveSession(false);
+    appState.wakeRetryDone = false;
+  } else {
+    stopHeartbeat();
+    if (appState.ws) {
+      appState.manualClose = true;
+      try { appState.ws.close(); } catch { /* ignore */ }
+      appState.ws = null;
+    }
+  }
+
+  appState.lastInitialPayload = initialPayload;
   appState.isSimulation = false;
   appState.manualClose = false;
   appState.connectionStatus = 'connecting';
@@ -268,9 +348,17 @@ function connectOnline(initialPayload) {
   appState.ws = ws;
 
   ws.addEventListener('open', () => {
+    if (appState.ws !== ws) return;
     appState.connectionStatus = 'connected';
+    appState.reconnectAttempt = 0;
+    appState.wakeRetryDone = false;
+    cancelAutoReconnect();
+    startHeartbeat(ws);
     ws.send(JSON.stringify(initialPayload));
     updateHomeControls();
+    if (preserveSession && appState.session) {
+      renderGameHudOnly();
+    }
   });
 
   ws.addEventListener('message', (event) => {
@@ -285,10 +373,24 @@ function connectOnline(initialPayload) {
 
   ws.addEventListener('close', () => {
     if (appState.ws !== ws) return;
+    stopHeartbeat();
     if (!appState.manualClose) {
       appState.connectionStatus = 'disconnected';
       if (appState.session) {
-        renderActiveScreen();
+        renderGameHudOnly();
+        attemptAutoReconnect(false);
+      } else if (!appState.wakeRetryDone && !isWakeRetry) {
+        appState.wakeRetryDone = true;
+        showToast('Server wordt wakker gemaakt...', 'Een moment geduld (eerste start kan 30s duren).', 'info');
+        fetch('/health', { cache: 'no-store' })
+          .then((res) => {
+            if (res.ok && !appState.session && !appState.manualClose) {
+              connectOnline(initialPayload, { preserveSession: false, isWakeRetry: true });
+            }
+          })
+          .catch(() => {
+            showToast('Verbinding verbroken', 'Controleer je internetverbinding.', 'warning');
+          });
       } else {
         showToast('Verbinding verbroken', 'Controleer je internetverbinding.', 'warning');
       }
@@ -300,7 +402,7 @@ function connectOnline(initialPayload) {
 
   ws.addEventListener('error', () => {
     if (appState.ws !== ws) return;
-    if (!appState.session) {
+    if (!appState.session && appState.wakeRetryDone) {
       showToast('Verbinding mislukt', 'Kan geen verbinding maken met de Jachtseizoen-server.', 'urgent');
     }
   });
@@ -326,6 +428,8 @@ function startSimulation() {
 function leaveSession(sendLeave = true) {
   stopGpsTracking();
   releaseWakeLock();
+  stopHeartbeat();
+  cancelAutoReconnect();
 
   if (appState.simClient) {
     if (sendLeave) appState.simClient.send({ type: 'leaveRoom' });
@@ -354,6 +458,8 @@ function leaveSession(sendLeave = true) {
   appState.warnedNextPingAt = null;
   appState.selectedPingId = null;
   appState.hasCenteredGameMap = false;
+  appState.renderedCatchKey = null;
+  searchCircleLayer = null;
 
   closeModal('modal-catch');
   closeModal('modal-pings');
@@ -362,6 +468,9 @@ function leaveSession(sendLeave = true) {
 
 function handleServerMessage(msg) {
   switch (msg.type) {
+    case 'pong':
+      break;
+
     case 'welcome':
       appState.localPlayerId = msg.playerId;
       if (!appState.isSimulation) {
@@ -396,6 +505,11 @@ function handleServerMessage(msg) {
 
       if (msg.state.pendingCatch && msg.state.pendingCatch.id !== prevPendingId && localRole() === 'fugitive') {
         openCatchModal();
+      } else if (!$('modal-catch').classList.contains('hidden')) {
+        const nextCatchKey = msg.state.pendingCatch ? msg.state.pendingCatch.id : 'report';
+        if (nextCatchKey !== appState.renderedCatchKey) {
+          renderCatchModal();
+        }
       }
       break;
     }
@@ -433,6 +547,11 @@ function startUiTicker() {
     if (appState.session.phase === 'headStart' || appState.session.phase === 'hunting') {
       renderGameHudOnly();
       checkPrePingWarning();
+      const now = nowMs();
+      if (searchCircleLayer && appState.session.phase === 'hunting' && now - appState.lastRadiusUpdateMs >= 1000) {
+        appState.lastRadiusUpdateMs = now;
+        searchCircleLayer.setRadius(searchRadiusMeters(appState.session));
+      }
     }
   }, 300);
 }
@@ -718,11 +837,6 @@ function renderGameHudOnly() {
   } else {
     primaryBtn.classList.add('hidden');
   }
-
-  // Keep open catch modal updated
-  if (!$('modal-catch').classList.contains('hidden')) {
-    renderCatchModal();
-  }
 }
 
 function renderGameOver(s) {
@@ -796,6 +910,7 @@ function updateGameMap(s) {
   $('map-container').classList.remove('hidden');
   $('fallback-map-canvas').classList.add('hidden');
   gameMapLayers.clearLayers();
+  searchCircleLayer = null;
 
   const pings = s.pings || [];
   if (pings.length >= 2) {
@@ -809,7 +924,7 @@ function updateGameMap(s) {
 
   const latest = pings[pings.length - 1];
   if (latest && s.phase === 'hunting') {
-    window.L.circle([latest.coordinate.latitude, latest.coordinate.longitude], {
+    searchCircleLayer = window.L.circle([latest.coordinate.latitude, latest.coordinate.longitude], {
       radius: searchRadiusMeters(s),
       color: '#FF5A1F',
       weight: 1.5,
@@ -1110,6 +1225,7 @@ function renderCatchModal() {
   if (!s) return;
   const body = $('catch-modal-body');
   const pending = s.pendingCatch;
+  appState.renderedCatchKey = pending ? pending.id : 'report';
 
   if (!pending) {
     const myLoc = viewerCoordinate();
@@ -1275,7 +1391,9 @@ function bindEvents() {
       try {
         await navigator.share({ title: 'Jachtseizoen', text: `Doe mee met Jachtseizoen! Spelcode: ${code}`, url: shareUrl });
         return;
-      } catch { /* cancelled or fallback */ }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
     }
     try { await navigator.clipboard.writeText(shareUrl); } catch { /* ignore */ }
     showToast('Uitnodigingslink gekopieerd!', shareUrl, 'success');
@@ -1320,7 +1438,11 @@ function bindEvents() {
     const code = appState.session?.roomCode || appState.lastRoomCode;
     const pid = appState.localPlayerId || appState.lastPlayerId;
     if (!code || !pid) return;
-    connectOnline({ type: 'joinRoom', roomCode: code, playerName: cleanName(), playerId: pid });
+    cancelAutoReconnect();
+    connectOnline(
+      { type: 'joinRoom', roomCode: code, playerName: cleanName(), playerId: pid },
+      { preserveSession: Boolean(appState.session) },
+    );
   });
 
   $('pending-catch-banner').addEventListener('click', openCatchModal);

@@ -316,6 +316,9 @@ export class GameStore {
       case 'leaveRoom':
         this._handleLeaveRoom(session, nowMs);
         break;
+      case 'ping':
+        this.sendToClient(conn, { type: 'pong', timestamp: nowMs });
+        break;
       default:
         this.sendError(conn, `Onbekend berichttype: ${message.type}`);
     }

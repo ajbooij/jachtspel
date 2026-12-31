@@ -6,6 +6,8 @@ Een Nederlandstalige **Jachtseizoen**-app (StukTV-stijl) die direct werkt op **z
 
 ## Optie 1 (Makkelijkst): Web App (PWA) voor iPhone & Android
 
+**Live link (24/7 online, met echte GPS):** **https://jachtspel.onrender.com**
+
 Geen Xcode, geen Android Studio en geen App Store nodig! Iedereen opent één linkje in Safari (iPhone) of Chrome (Android) en kan direct meedoen — zelfs **cross-play** met de native iPhone-app.
 
 ### Starten op je Mac / computer
