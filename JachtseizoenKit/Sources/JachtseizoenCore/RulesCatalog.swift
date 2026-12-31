@@ -33,7 +33,9 @@ public enum RulesCatalog {
                 summary: "Eén vluchteling probeert uit handen te blijven van het team jagers gedurende \(totalTime).",
                 bullets: [
                     "De vluchteling wint als de klok afloopt zonder gepakt te zijn.",
-                    "De jagers winnen zodra de vluchteling binnen de vangststraal wordt getikt en bevestigd.",
+                    settings.isTagOnlyCatch
+                        ? "De jagers winnen zodra de vluchteling fysiek wordt aangetikt en bevestigd."
+                        : "De jagers winnen zodra de vluchteling binnen de vangststraal wordt getikt en bevestigd.",
                     "Werk als jagers samen en knip vluchtroutes af."
                 ]
             ),
@@ -74,7 +76,9 @@ public enum RulesCatalog {
                 id: "vangst",
                 systemImage: "hand.raised.fill",
                 title: "5. Vangst & Verificatie",
-                summary: "Een vangst telt wanneer een jager de vluchteling aantikt of binnen \(settings.catchRadiusMeters) m staat.",
+                summary: settings.isTagOnlyCatch
+                    ? "Een vangst telt alleen wanneer een jager de vluchteling fysiek aantikt."
+                    : "Een vangst telt wanneer een jager de vluchteling aantikt of binnen \(settings.catchRadiusMeters) m staat.",
                 bullets: [
                     "De jager tikt op 'Vangst melden' in de app.",
                     "De vluchteling krijgt direct een melding om de vangst te bevestigen of af te wijzen.",

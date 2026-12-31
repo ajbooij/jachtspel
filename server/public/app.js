@@ -718,9 +718,18 @@ function renderLobby(s) {
     },
     {
       label: 'Vangststraal',
-      value: `${s.settings.catchRadiusMeters} m`,
-      minus: () => ({ ...s.settings, preset: null, catchRadiusMeters: Math.max(10, s.settings.catchRadiusMeters - 10) }),
-      plus: () => ({ ...s.settings, preset: null, catchRadiusMeters: Math.min(250, s.settings.catchRadiusMeters + 10) }),
+      value: s.settings.catchRadiusMeters === 0 ? 'Tikken' : `${s.settings.catchRadiusMeters} m`,
+      minus: () => ({ ...s.settings, preset: null, catchRadiusMeters: Math.max(0, s.settings.catchRadiusMeters - 10) }),
+      plus: () => ({ ...s.settings, preset: null, catchRadiusMeters: Math.min(250, s.settings.catchRadiusMeters === 0 ? 10 : s.settings.catchRadiusMeters + 10) }),
+      activeValue: s.settings.catchRadiusMeters,
+      quickOptions: [
+        { value: 0, label: '✋ Tikken' },
+        { value: 10, label: '10 m' },
+        { value: 25, label: '25 m' },
+        { value: 50, label: '50 m' },
+        { value: 100, label: '100 m' },
+      ],
+      applyQuick: (val) => ({ ...s.settings, preset: null, catchRadiusMeters: val }),
     },
     {
       label: 'Max. voertuigtijd',
@@ -732,15 +741,23 @@ function renderLobby(s) {
 
   const rowsEl = $('lobby-settings-rows');
   rowsEl.innerHTML = rowsConfig.map((row, idx) => `
-    <div class="setting-row">
-      <span>${escapeHtml(row.label)}</span>
-      ${host
-        ? `<div class="stepper">
-            <button class="stepper-btn" data-step-idx="${idx}" data-dir="minus" type="button">−</button>
-            <span class="stepper-val mono">${escapeHtml(row.value)}</span>
-            <button class="stepper-btn" data-step-idx="${idx}" data-dir="plus" type="button">+</button>
+    <div class="setting-row-group">
+      <div class="setting-row">
+        <span>${escapeHtml(row.label)}</span>
+        ${host
+          ? `<div class="stepper">
+              <button class="stepper-btn" data-step-idx="${idx}" data-dir="minus" type="button">−</button>
+              <span class="stepper-val mono">${escapeHtml(row.value)}</span>
+              <button class="stepper-btn" data-step-idx="${idx}" data-dir="plus" type="button">+</button>
+            </div>`
+          : `<strong class="mono">${escapeHtml(row.value)}</strong>`
+        }
+      </div>
+      ${row.quickOptions
+        ? `<div class="quick-chip-row">
+            ${row.quickOptions.map((opt) => `<button class="quick-chip ${opt.value === row.activeValue ? 'active' : ''}" data-quick-idx="${idx}" data-quick-val="${opt.value}" type="button" ${host ? '' : 'disabled'}>${escapeHtml(opt.label)}</button>`).join('')}
           </div>`
-        : `<strong class="mono">${escapeHtml(row.value)}</strong>`
+        : ''
       }
     </div>
   `).join('');
@@ -749,6 +766,14 @@ function renderLobby(s) {
     btn.addEventListener('click', () => {
       const cfg = rowsConfig[Number(btn.dataset.stepIdx)];
       const next = btn.dataset.dir === 'minus' ? cfg.minus() : cfg.plus();
+      sendMessage({ type: 'updateSettings', settings: next });
+    });
+  });
+
+  rowsEl.querySelectorAll('[data-quick-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cfg = rowsConfig[Number(btn.dataset.quickIdx)];
+      const next = cfg.applyQuick(Number(btn.dataset.quickVal));
       sendMessage({ type: 'updateSettings', settings: next });
     });
   });
@@ -923,7 +948,7 @@ function hasLeaflet() {
 
 function searchRadiusMeters(s) {
   const latest = s.pings[s.pings.length - 1];
-  if (!latest) return s.settings.catchRadiusMeters;
+  if (!latest) return Math.max(35, s.settings.catchRadiusMeters);
   const elapsed = Math.max(0, (nowMs() - latest.timestamp) / 1000);
   const base = Math.max(35, latest.coordinate.accuracyMeters || 25);
   return Math.min(1500, base + elapsed * 1.4);
@@ -1283,7 +1308,7 @@ function renderCatchModal() {
       <div class="center-card" style="display:flex;flex-direction:column;gap:8px;">
         <div style="font-size:44px;">✋</div>
         <h3 style="margin:0;font-size:21px;">Vangst melden</h3>
-        <p class="muted">Heb je de vluchteling aangetikt of sta je binnen ${s.settings.catchRadiusMeters} m?</p>
+        <p class="muted">${s.settings.catchRadiusMeters === 0 ? 'Heb je de vluchteling fysiek aangetikt? Meld de vangst voor directe bevestiging.' : `Heb je de vluchteling aangetikt of sta je binnen ${s.settings.catchRadiusMeters} m?`}</p>
       </div>
       ${distLine}
       <input id="input-catch-note" class="text-input" type="text" maxlength="120" placeholder="Korte notitie (optioneel), bijv. 'Bij de Dom!'">
@@ -1303,8 +1328,11 @@ function renderCatchModal() {
   }
 
   const role = localRole();
+  const inRange = pending.distanceMeters !== null && pending.distanceMeters !== undefined
+    ? (s.settings.catchRadiusMeters === 0 ? pending.distanceMeters <= 25 : pending.distanceMeters <= s.settings.catchRadiusMeters)
+    : false;
   const distHtml = pending.distanceMeters !== null && pending.distanceMeters !== undefined
-    ? `<div class="setting-row"><span>GPS-afstand</span><strong class="mono ${pending.distanceMeters <= s.settings.catchRadiusMeters ? 'text-green' : 'text-amber'}">${formatDistanceDutch(pending.distanceMeters)}</strong></div>`
+    ? `<div class="setting-row"><span>GPS-afstand</span><strong class="mono ${inRange ? 'text-green' : 'text-amber'}">${formatDistanceDutch(pending.distanceMeters)}</strong></div>`
     : '';
   const noteHtml = pending.note ? `<div class="divider"></div><p class="muted" style="font-style:italic;">"${escapeHtml(pending.note)}"</p>` : '';
 

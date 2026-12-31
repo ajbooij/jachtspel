@@ -547,6 +547,42 @@ html, body {
   font-size: 13.5px;
 }
 
+.setting-row-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-chip {
+  flex: 1 1 auto;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--stroke);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.quick-chip.active {
+  border-color: var(--orange);
+  background: rgba(255, 90, 31, 0.22);
+  color: var(--orange);
+}
+
+.quick-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .toggle-row {
   display: flex;
   align-items: center;

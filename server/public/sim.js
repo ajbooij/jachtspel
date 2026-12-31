@@ -208,7 +208,9 @@ export function getRuleSections(settings) {
       summary: `Eén vluchteling probeert uit handen te blijven van de jagers gedurende ${total}.`,
       bullets: [
         'De vluchteling wint als de klok afloopt zonder gepakt te zijn.',
-        'De jagers winnen zodra de vluchteling binnen de vangststraal wordt getikt en bevestigd.',
+        settings.catchRadiusMeters === 0
+          ? 'De jagers winnen zodra de vluchteling fysiek wordt aangetikt en bevestigd.'
+          : 'De jagers winnen zodra de vluchteling binnen de vangststraal wordt getikt en bevestigd.',
         'Werk samen en knip vluchtroutes af.',
       ],
     },
@@ -241,7 +243,9 @@ export function getRuleSections(settings) {
     },
     {
       title: '5. Vangst & Verificatie',
-      summary: `Een vangst telt wanneer een jager de vluchteling aantikt of binnen ${settings.catchRadiusMeters} m staat.`,
+      summary: settings.catchRadiusMeters === 0
+        ? 'Een vangst telt alleen wanneer een jager de vluchteling fysiek aantikt.'
+        : `Een vangst telt wanneer een jager de vluchteling aantikt of binnen ${settings.catchRadiusMeters} m staat.`,
       bullets: [
         "De jager tikt op 'Vangst' in de app.",
         'De vluchteling bevestigt of wijst de vangst direct af.',

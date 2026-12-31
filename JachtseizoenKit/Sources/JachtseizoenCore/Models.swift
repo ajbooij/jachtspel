@@ -232,6 +232,14 @@ public struct GameSettings: Codable, Sendable, Equatable {
     }
 
     public static let stukTVDefault = GamePreset.stukTVKlassiek.settings
+
+    public var isTagOnlyCatch: Bool {
+        catchRadiusMeters <= 0
+    }
+
+    public var catchRadiusDisplayText: String {
+        isTagOnlyCatch ? "Tikken" : "\(catchRadiusMeters) m"
+    }
 }
 
 public struct Player: Codable, Sendable, Equatable, Identifiable {
@@ -475,7 +483,7 @@ public struct GameSessionState: Codable, Sendable, Equatable {
 
     /// Expanding tactical search circle around the latest ping representing possible travel distance.
     public func searchRadiusMeters(at now: Date) -> Double {
-        guard let latestPing else { return Double(settings.catchRadiusMeters) }
+        guard let latestPing else { return max(35.0, Double(settings.catchRadiusMeters)) }
         let elapsed = max(0, now.timeIntervalSince(latestPing.timestamp))
         let baseRadius = max(35.0, latestPing.coordinate.accuracyMeters ?? 25.0)
         // Assume steady urban pace (~1.6 m/s) capped at 1500m to keep map readable

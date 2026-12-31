@@ -204,4 +204,22 @@ struct ProtocolCodableTests {
         #expect(state.settings.preset == nil)
         #expect(state.settings.showHuntersToFugitive == true)
     }
+
+    @Test("catchRadiusMeters 0 (Tikken) codeert/decodeert en past spelregels aan")
+    func tagOnlyCatchSettingsAndRules() throws {
+        let tagOnly = GameSettings(catchRadiusMeters: 0, preset: nil)
+        #expect(tagOnly.isTagOnlyCatch)
+        #expect(tagOnly.catchRadiusDisplayText == "Tikken")
+
+        let encoded = try ProtocolCodec.encode(.updateSettings(settings: tagOnly))
+        let decoded = try ProtocolCodec.makeDecoder().decode(ClientMessage.self, from: Data(encoded.utf8))
+        #expect(decoded == .updateSettings(settings: tagOnly))
+
+        let sections = RulesCatalog.sections(for: tagOnly)
+        let catchSection = sections.first { $0.id == "vangst" }
+        #expect(catchSection?.summary.contains("fysiek aantikt") == true)
+
+        let session = GameSessionState(roomCode: "TAG001", settings: tagOnly)
+        #expect(session.searchRadiusMeters(at: Date()) >= 35.0)
+    }
 }

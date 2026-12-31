@@ -53,7 +53,11 @@ public struct CatchVerificationSheet: View {
                 .font(.system(.title2, design: .rounded).weight(.black))
                 .foregroundStyle(.white)
 
-            Text("Heb je de vluchteling aangetikt of sta je binnen \(session.settings.catchRadiusMeters) m? Meld de vangst voor directe bevestiging.")
+            Text(
+                session.settings.isTagOnlyCatch
+                    ? "Heb je de vluchteling fysiek aangetikt? Meld de vangst voor directe bevestiging."
+                    : "Heb je de vluchteling aangetikt of sta je binnen \(session.settings.catchRadiusMeters) m? Meld de vangst voor directe bevestiging."
+            )
                 .font(.subheadline)
                 .foregroundStyle(JachtTheme.textSecondary)
                 .multilineTextAlignment(.center)
@@ -126,9 +130,10 @@ public struct CatchVerificationSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(JachtTheme.textMuted)
                             Spacer()
+                            let threshold = session.settings.isTagOnlyCatch ? 25.0 : Double(session.settings.catchRadiusMeters)
                             Text(GeoMath.formatDistanceDutch(distance))
                                 .font(.system(.subheadline, design: .monospaced).weight(.bold))
-                                .foregroundStyle(distance <= Double(session.settings.catchRadiusMeters) ? JachtTheme.successGreen : JachtTheme.warningAmber)
+                                .foregroundStyle(distance <= threshold ? JachtTheme.successGreen : JachtTheme.warningAmber)
                         }
                     }
 

@@ -96,7 +96,7 @@ function sanitizeSettings(input = {}, fallback = DEFAULT_SETTINGS, allowClearPre
     gameDurationSeconds: clampInt(input.gameDurationSeconds, 10, 86400, fallback.gameDurationSeconds),
     headStartSeconds: clampInt(input.headStartSeconds, 0, 7200, fallback.headStartSeconds),
     pingIntervalSeconds: clampInt(input.pingIntervalSeconds, 1, 3600, fallback.pingIntervalSeconds),
-    catchRadiusMeters: clampInt(input.catchRadiusMeters, 5, 500, fallback.catchRadiusMeters),
+    catchRadiusMeters: clampInt(input.catchRadiusMeters, 0, 500, fallback.catchRadiusMeters),
     maxVehicleMinutes: clampInt(input.maxVehicleMinutes, 1, 120, fallback.maxVehicleMinutes),
     showHuntersToFugitive: typeof input.showHuntersToFugitive === 'boolean'
       ? input.showHuntersToFugitive

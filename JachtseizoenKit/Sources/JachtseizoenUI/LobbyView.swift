@@ -289,24 +289,54 @@ public struct LobbyView: View {
                     }
                 )
 
-                settingRow(
-                    title: "Vangststraal",
-                    value: "\(settings.catchRadiusMeters) m",
-                    icon: "target",
-                    canEdit: isHost,
-                    onMinus: {
-                        var copy = settings
-                        copy.preset = nil
-                        copy.catchRadiusMeters = max(10, copy.catchRadiusMeters - 10)
-                        viewModel.updateSettings(copy)
-                    },
-                    onPlus: {
-                        var copy = settings
-                        copy.preset = nil
-                        copy.catchRadiusMeters = min(250, copy.catchRadiusMeters + 10)
-                        viewModel.updateSettings(copy)
+                VStack(alignment: .leading, spacing: 8) {
+                    settingRow(
+                        title: "Vangststraal",
+                        value: settings.catchRadiusDisplayText,
+                        icon: "target",
+                        canEdit: isHost,
+                        onMinus: {
+                            var copy = settings
+                            copy.preset = nil
+                            copy.catchRadiusMeters = max(0, copy.catchRadiusMeters - 10)
+                            viewModel.updateSettings(copy)
+                        },
+                        onPlus: {
+                            var copy = settings
+                            copy.preset = nil
+                            copy.catchRadiusMeters = min(250, copy.catchRadiusMeters == 0 ? 10 : copy.catchRadiusMeters + 10)
+                            viewModel.updateSettings(copy)
+                        }
+                    )
+
+                    HStack(spacing: 6) {
+                        ForEach([(0, "✋ Tikken"), (10, "10 m"), (25, "25 m"), (50, "50 m"), (100, "100 m")], id: \.0) { option in
+                            let selected = settings.catchRadiusMeters == option.0
+                            Button {
+                                var copy = settings
+                                copy.preset = nil
+                                copy.catchRadiusMeters = option.0
+                                viewModel.updateSettings(copy)
+                            } label: {
+                                Text(option.1)
+                                    .font(.caption2.weight(.bold))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? JachtTheme.fugitiveOrange.opacity(0.22) : JachtTheme.surfaceElevated)
+                                    .foregroundStyle(selected ? JachtTheme.fugitiveOrange : JachtTheme.textSecondary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(selected ? JachtTheme.fugitiveOrange : JachtTheme.stroke, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!isHost)
+                            .opacity(isHost ? 1 : 0.55)
+                        }
                     }
-                )
+                }
 
                 settingRow(
                     title: "Max. voertuigtijd",

@@ -157,3 +157,38 @@ test('GameStore evicts idle disconnected rooms after roomIdleTtlMs and keeps con
   assert.equal(store.rooms.has(code2), true);
   assert.equal(store.getRoomCount(), 1);
 });
+
+test('GameStore accepts catchRadiusMeters: 0 (Tikken) and clamps negative values to 0', () => {
+  const store = new GameStore();
+  const conn = makeMockConn();
+  const sess = { roomCode: null, playerId: null };
+
+  store.handleMessage(conn, sess, JSON.stringify({
+    type: 'createRoom',
+    playerName: 'Host',
+    settings: { catchRadiusMeters: 0 },
+  }));
+  let state = conn.lastOfType('stateSync').state;
+  assert.equal(state.settings.catchRadiusMeters, 0);
+
+  store.handleMessage(conn, sess, JSON.stringify({
+    type: 'updateSettings',
+    settings: { ...state.settings, catchRadiusMeters: -15 },
+  }));
+  state = conn.lastOfType('stateSync').state;
+  assert.equal(state.settings.catchRadiusMeters, 0);
+
+  store.handleMessage(conn, sess, JSON.stringify({
+    type: 'updateSettings',
+    settings: { ...state.settings, catchRadiusMeters: 50 },
+  }));
+  state = conn.lastOfType('stateSync').state;
+  assert.equal(state.settings.catchRadiusMeters, 50);
+
+  store.handleMessage(conn, sess, JSON.stringify({
+    type: 'updateSettings',
+    settings: { ...state.settings, catchRadiusMeters: 0, preset: null },
+  }));
+  state = conn.lastOfType('stateSync').state;
+  assert.equal(state.settings.catchRadiusMeters, 0);
+});
