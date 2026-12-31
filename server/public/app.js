@@ -115,6 +115,15 @@ function showView(name) {
   for (const [key, el] of Object.entries(views)) {
     el.classList.toggle('hidden', key !== name);
   }
+  const banner = $('toast-banner');
+  banner.classList.toggle('toast-bottom', name === 'game');
+  if (name === 'gameover') {
+    banner.classList.add('hidden');
+    if (appState.toastTimer) {
+      clearTimeout(appState.toastTimer);
+      appState.toastTimer = null;
+    }
+  }
 }
 
 function playFeedback(severity = 'info') {
