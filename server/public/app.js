@@ -1,0 +1,1368 @@
+import {
+  PRESETS,
+  geoDistanceMeters,
+  geoBearingDegrees,
+  compassDirectionDutch,
+  formatDistanceDutch,
+  formatDuration,
+  getRuleSections,
+  LocalSimulatedClient,
+} from '/sim.js';
+
+const STORAGE_KEYS = {
+  playerName: 'jachtseizoen.playerName',
+  lastRoomCode: 'jachtseizoen.lastRoomCode',
+  lastPlayerId: 'jachtseizoen.lastPlayerId',
+};
+
+const appState = {
+  playerName: localStorage.getItem(STORAGE_KEYS.playerName) || 'Speler',
+  lastRoomCode: localStorage.getItem(STORAGE_KEYS.lastRoomCode) || null,
+  lastPlayerId: localStorage.getItem(STORAGE_KEYS.lastPlayerId) || null,
+  localPlayerId: null,
+  session: null,
+  fugitiveLiveLocation: null,
+  isSimulation: false,
+  simRole: 'hunter',
+  simPreset: 'demoSneltest',
+  simSpeed: 5,
+  simClient: null,
+  ws: null,
+  connectionStatus: 'idle', // idle | connecting | connected | disconnected
+  manualClose: false,
+  watchId: null,
+  latestGps: null,
+  gpsStatusText: '',
+  wakeLock: null,
+  warnedNextPingAt: null,
+  selectedPingId: null,
+  hasCenteredGameMap: false,
+  toastTimer: null,
+  uiTimer: null,
+  audioCtx: null,
+  historyTab: 'pings',
+};
+
+// DOM references
+const $ = (id) => document.getElementById(id);
+const views = {
+  home: $('view-home'),
+  lobby: $('view-lobby'),
+  game: $('view-game'),
+  gameover: $('view-gameover'),
+};
+
+let gameMap = null;
+let gameMapLayers = null;
+let gameoverMap = null;
+let gameoverLayers = null;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function nowMs() {
+  return appState.isSimulation && appState.simClient ? appState.simClient.getClockMs() : Date.now();
+}
+
+function localPlayer() {
+  if (!appState.session || !appState.localPlayerId) return null;
+  return appState.session.players.find((p) => p.id === appState.localPlayerId) || null;
+}
+
+function localRole() {
+  return localPlayer()?.role || 'hunter';
+}
+
+function isLocalHost() {
+  return Boolean(localPlayer()?.isHost);
+}
+
+function viewerCoordinate() {
+  if (localRole() === 'fugitive' && appState.fugitiveLiveLocation) {
+    return appState.fugitiveLiveLocation;
+  }
+  const me = localPlayer();
+  if (me?.lastLocation) return me.lastLocation;
+  return appState.latestGps;
+}
+
+function cleanName() {
+  const val = ($('input-player-name').value || '').trim();
+  return val.length > 0 ? val.slice(0, 24) : 'Speler';
+}
+
+function isSecureForGps() {
+  return window.isSecureContext
+    || location.hostname === 'localhost'
+    || location.hostname === '127.0.0.1';
+}
+
+function showView(name) {
+  for (const [key, el] of Object.entries(views)) {
+    el.classList.toggle('hidden', key !== name);
+  }
+}
+
+function playFeedback(severity = 'info') {
+  try {
+    if (navigator.vibrate) {
+      if (severity === 'urgent') navigator.vibrate([180, 90, 180, 90, 220]);
+      else if (severity === 'warning') navigator.vibrate([120, 60, 120]);
+      else navigator.vibrate(60);
+    }
+  } catch { /* ignore */ }
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!appState.audioCtx) appState.audioCtx = new AudioCtx();
+    const ctx = appState.audioCtx;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = severity === 'urgent' ? 'square' : 'sine';
+    osc.frequency.value = severity === 'urgent' ? 880 : (severity === 'warning' ? 660 : 520);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.19);
+  } catch { /* ignore */ }
+}
+
+function showToast(title, body, severity = 'info') {
+  const banner = $('toast-banner');
+  const iconMap = { info: 'ℹ️', warning: '📡', urgent: '🚨', success: '✅' };
+  const colorMap = { info: '#00D4FF', warning: '#FF5A1F', urgent: '#FF2D55', success: '#30D158' };
+  $('toast-icon').textContent = iconMap[severity] || 'ℹ️';
+  $('toast-title').textContent = title;
+  $('toast-text').textContent = body;
+  banner.style.borderColor = colorMap[severity] || '#FF5A1F';
+  banner.classList.remove('hidden');
+
+  if (appState.toastTimer) clearTimeout(appState.toastTimer);
+  appState.toastTimer = setTimeout(() => banner.classList.add('hidden'), 4500);
+}
+
+// Wake Lock keeps screen & GPS active on iPhone/Android during play
+async function acquireWakeLock() {
+  if (!('wakeLock' in navigator) || appState.wakeLock) return;
+  try {
+    appState.wakeLock = await navigator.wakeLock.request('screen');
+    appState.wakeLock.addEventListener('release', () => {
+      appState.wakeLock = null;
+    });
+  } catch { /* unsupported or low battery */ }
+}
+
+function releaseWakeLock() {
+  if (appState.wakeLock) {
+    appState.wakeLock.release().catch(() => {});
+    appState.wakeLock = null;
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && appState.session && (appState.session.phase === 'headStart' || appState.session.phase === 'hunting')) {
+    acquireWakeLock();
+  }
+});
+
+// GPS tracking
+function startGpsTracking() {
+  if (appState.isSimulation || appState.watchId !== null) return;
+  if (!isSecureForGps()) {
+    appState.gpsStatusText = '⚠️ Echte GPS vereist HTTPS (of localhost)';
+    return;
+  }
+  if (!('geolocation' in navigator)) {
+    appState.gpsStatusText = '⚠️ GPS niet beschikbaar op dit apparaat';
+    return;
+  }
+  appState.gpsStatusText = 'GPS signaal zoeken...';
+  appState.watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      const coord = {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracyMeters: Math.max(0, Math.round(pos.coords.accuracy || 10)),
+        timestamp: pos.timestamp || Date.now(),
+      };
+      appState.latestGps = coord;
+      appState.gpsStatusText = `GPS actief (±${coord.accuracyMeters} m)`;
+      if (appState.session && !appState.isSimulation) {
+        sendMessage({
+          type: 'updateLocation',
+          latitude: coord.latitude,
+          longitude: coord.longitude,
+          accuracyMeters: coord.accuracyMeters,
+        });
+      }
+      renderGameHudOnly();
+    },
+    (err) => {
+      appState.gpsStatusText = err.code === 1
+        ? '⚠️ Locatietoegang geweigerd in browserinstellingen'
+        : `⚠️ GPS-fout: ${err.message}`;
+      renderGameHudOnly();
+    },
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 },
+  );
+}
+
+function stopGpsTracking() {
+  if (appState.watchId !== null) {
+    navigator.geolocation.clearWatch(appState.watchId);
+    appState.watchId = null;
+  }
+  appState.gpsStatusText = '';
+}
+
+// Networking
+function getWebSocketUrl() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}/ws`;
+}
+
+function sendMessage(payload) {
+  if (appState.isSimulation && appState.simClient) {
+    appState.simClient.send(payload);
+    return true;
+  }
+  if (appState.ws && appState.ws.readyState === WebSocket.OPEN) {
+    appState.ws.send(JSON.stringify(payload));
+    return true;
+  }
+  return false;
+}
+
+function saveResumeCredentials(roomCode, playerId) {
+  appState.lastRoomCode = roomCode;
+  appState.lastPlayerId = playerId;
+  localStorage.setItem(STORAGE_KEYS.lastRoomCode, roomCode);
+  localStorage.setItem(STORAGE_KEYS.lastPlayerId, playerId);
+}
+
+function clearResumeCredentials() {
+  appState.lastRoomCode = null;
+  appState.lastPlayerId = null;
+  localStorage.removeItem(STORAGE_KEYS.lastRoomCode);
+  localStorage.removeItem(STORAGE_KEYS.lastPlayerId);
+}
+
+function connectOnline(initialPayload) {
+  leaveSession(false);
+  appState.isSimulation = false;
+  appState.manualClose = false;
+  appState.connectionStatus = 'connecting';
+  updateHomeControls();
+
+  const ws = new WebSocket(getWebSocketUrl());
+  appState.ws = ws;
+
+  ws.addEventListener('open', () => {
+    appState.connectionStatus = 'connected';
+    ws.send(JSON.stringify(initialPayload));
+    updateHomeControls();
+  });
+
+  ws.addEventListener('message', (event) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(event.data));
+    } catch {
+      return;
+    }
+    handleServerMessage(msg);
+  });
+
+  ws.addEventListener('close', () => {
+    if (appState.ws !== ws) return;
+    if (!appState.manualClose) {
+      appState.connectionStatus = 'disconnected';
+      if (appState.session) {
+        renderActiveScreen();
+      } else {
+        showToast('Verbinding verbroken', 'Controleer je internetverbinding.', 'warning');
+      }
+    } else {
+      appState.connectionStatus = 'idle';
+    }
+    updateHomeControls();
+  });
+
+  ws.addEventListener('error', () => {
+    if (appState.ws !== ws) return;
+    if (!appState.session) {
+      showToast('Verbinding mislukt', 'Kan geen verbinding maken met de Jachtseizoen-server.', 'urgent');
+    }
+  });
+}
+
+function startSimulation() {
+  leaveSession(false);
+  appState.isSimulation = true;
+  appState.connectionStatus = 'connected';
+  appState.simSpeed = appState.simPreset === 'demoSneltest' ? 5 : 10;
+
+  const client = new LocalSimulatedClient({
+    localRole: appState.simRole,
+    presetId: appState.simPreset,
+    playerName: cleanName(),
+    onEvent: (msg) => handleServerMessage(msg),
+  });
+  appState.simClient = client;
+  client.start();
+  startUiTicker();
+}
+
+function leaveSession(sendLeave = true) {
+  stopGpsTracking();
+  releaseWakeLock();
+
+  if (appState.simClient) {
+    if (sendLeave) appState.simClient.send({ type: 'leaveRoom' });
+    appState.simClient.stop();
+    appState.simClient = null;
+  }
+
+  if (appState.ws) {
+    appState.manualClose = true;
+    if (sendLeave && appState.ws.readyState === WebSocket.OPEN) {
+      appState.ws.send(JSON.stringify({ type: 'leaveRoom' }));
+    }
+    try { appState.ws.close(); } catch { /* ignore */ }
+    appState.ws = null;
+  }
+
+  if (sendLeave) {
+    clearResumeCredentials();
+  }
+
+  appState.session = null;
+  appState.localPlayerId = null;
+  appState.fugitiveLiveLocation = null;
+  appState.isSimulation = false;
+  appState.connectionStatus = 'idle';
+  appState.warnedNextPingAt = null;
+  appState.selectedPingId = null;
+  appState.hasCenteredGameMap = false;
+
+  closeModal('modal-catch');
+  closeModal('modal-pings');
+  renderActiveScreen();
+}
+
+function handleServerMessage(msg) {
+  switch (msg.type) {
+    case 'welcome':
+      appState.localPlayerId = msg.playerId;
+      if (!appState.isSimulation) {
+        saveResumeCredentials(msg.roomCode, msg.playerId);
+      }
+      startUiTicker();
+      break;
+
+    case 'stateSync': {
+      const prevPendingId = appState.session?.pendingCatch?.id || null;
+      const prevPingCount = appState.session?.pings?.length || 0;
+      appState.session = msg.state;
+      appState.fugitiveLiveLocation = msg.fugitiveLiveLocation || null;
+
+      if (!appState.isSimulation && (msg.state.phase === 'headStart' || msg.state.phase === 'hunting')) {
+        startGpsTracking();
+        acquireWakeLock();
+      }
+
+      if (msg.state.phase === 'finished') {
+        stopGpsTracking();
+        releaseWakeLock();
+        closeModal('modal-catch');
+        appState.warnedNextPingAt = null;
+      }
+
+      renderActiveScreen();
+
+      if (msg.state.pings.length > prevPingCount && prevPingCount === 0 && appState.session.phase === 'hunting') {
+        centerGameMap();
+      }
+
+      if (msg.state.pendingCatch && msg.state.pendingCatch.id !== prevPendingId && localRole() === 'fugitive') {
+        openCatchModal();
+      }
+      break;
+    }
+
+    case 'alert':
+      showToast(msg.alert.title, msg.alert.body, msg.alert.severity);
+      playFeedback(msg.alert.severity);
+      break;
+
+    case 'error':
+      showToast('Melding', msg.message, 'warning');
+      if (!appState.session) {
+        if (String(msg.message).includes('bestaat niet')) {
+          clearResumeCredentials();
+        }
+        if (appState.ws) {
+          appState.manualClose = true;
+          try { appState.ws.close(); } catch { /* ignore */ }
+          appState.ws = null;
+        }
+        appState.connectionStatus = 'idle';
+        renderActiveScreen();
+      }
+      break;
+
+    default:
+      break;
+  }
+}
+
+function startUiTicker() {
+  if (appState.uiTimer) clearInterval(appState.uiTimer);
+  appState.uiTimer = setInterval(() => {
+    if (!appState.session) return;
+    if (appState.session.phase === 'headStart' || appState.session.phase === 'hunting') {
+      renderGameHudOnly();
+      checkPrePingWarning();
+    }
+  }, 300);
+}
+
+function checkPrePingWarning() {
+  const s = appState.session;
+  if (!s || localRole() !== 'fugitive' || s.phase !== 'hunting') return;
+  if (s.settings.pingIntervalSeconds < 60 || !s.nextPingAt) return;
+  const remainingSec = (s.nextPingAt - nowMs()) / 1000;
+  if (remainingSec > 0 && remainingSec <= 30 && appState.warnedNextPingAt !== s.nextPingAt) {
+    appState.warnedNextPingAt = s.nextPingAt;
+    showToast('Ping over 30 seconden!', 'Bereid je voor om na de ping van richting te veranderen.', 'warning');
+    playFeedback('warning');
+  }
+}
+
+// Rendering
+function updateHomeControls() {
+  const connecting = appState.connectionStatus === 'connecting';
+  $('btn-create-room').disabled = connecting;
+  $('btn-create-room').textContent = connecting ? 'Verbinden...' : '+ Nieuw Live Spel Maken';
+  const code = ($('input-room-code').value || '').trim();
+  $('btn-join-room').disabled = connecting || code.length < 4;
+
+  const hasResume = Boolean(!appState.session && appState.lastRoomCode && appState.lastPlayerId);
+  $('resume-card').classList.toggle('hidden', !hasResume);
+  if (hasResume) {
+    $('resume-code').textContent = `Kamer ${appState.lastRoomCode}`;
+  }
+
+  $('https-warning').classList.toggle('hidden', isSecureForGps());
+}
+
+function renderActiveScreen() {
+  const s = appState.session;
+  if (!s) {
+    showView('home');
+    updateHomeControls();
+    return;
+  }
+
+  if (s.phase === 'lobby') {
+    showView('lobby');
+    renderLobby(s);
+    return;
+  }
+
+  if (s.phase === 'headStart' || s.phase === 'hunting') {
+    showView('game');
+    renderGame(s);
+    return;
+  }
+
+  showView('gameover');
+  renderGameOver(s);
+}
+
+function renderLobby(s) {
+  const host = isLocalHost();
+  const modeBadge = $('lobby-mode-badge');
+  modeBadge.textContent = appState.isSimulation ? 'SIMULATIE' : 'LIVE LOBBY';
+  modeBadge.className = `badge ${appState.isSimulation ? 'badge-orange' : 'badge-cyan'}`;
+
+  $('lobby-room-code').textContent = s.roomCode;
+  $('btn-share-link').classList.toggle('hidden', appState.isSimulation);
+
+  const fugCount = s.players.filter((p) => p.role === 'fugitive').length;
+  const huntCount = s.players.filter((p) => p.role === 'hunter').length;
+  $('lobby-player-count').textContent = `SPELERS (${s.players.length})`;
+  $('lobby-fug-count').textContent = `${fugCount} VLUCHT.`;
+  $('lobby-hunt-count').textContent = `${huntCount} JAGER${huntCount === 1 ? '' : 'S'}`;
+
+  const playersEl = $('lobby-players-list');
+  playersEl.innerHTML = s.players.map((p) => {
+    const isSelf = p.id === appState.localPlayerId;
+    const isFug = p.role === 'fugitive';
+    const canEdit = host || isSelf;
+    const avatarBg = isFug ? 'rgba(255,90,31,0.20)' : 'rgba(0,212,255,0.18)';
+    const dotClass = p.isConnected ? 'dot-online' : 'dot-offline';
+    return `
+      <div class="player-row">
+        <div class="player-avatar" style="background:${avatarBg}">${isFug ? '🏃' : '🎯'}</div>
+        <div class="player-meta">
+          <div class="player-name-line">
+            <span>${escapeHtml(p.name)}</span>
+            <span class="status-dot ${dotClass}"></span>
+            ${isSelf ? '<span class="muted-small">(jij)</span>' : ''}
+            ${p.isHost ? '<span title="Spelleider">👑</span>' : ''}
+          </div>
+          <div class="${isFug ? 'text-orange' : 'text-cyan'}" style="font-size:12px;font-weight:700;">
+            ${isFug ? 'Vluchteling' : 'Jager'}
+          </div>
+        </div>
+        ${canEdit ? `<button class="pill-btn ${isFug ? 'pill-cyan' : 'pill-orange'}" data-role-player="${escapeHtml(p.id)}" data-next-role="${isFug ? 'hunter' : 'fugitive'}" type="button">${isFug ? 'Maak Jager' : 'Maak Vlucht.'}</button>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  playersEl.querySelectorAll('[data-role-player]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sendMessage({
+        type: 'assignRole',
+        targetPlayerId: btn.dataset.rolePlayer,
+        role: btn.dataset.nextRole,
+      });
+    });
+  });
+
+  // Settings
+  $('lobby-host-hint').classList.toggle('hidden', host);
+  const grid = $('lobby-presets-grid');
+  grid.innerHTML = PRESETS.map((p) => {
+    const active = s.settings.preset === p.id;
+    return `
+      <button class="preset-tile ${active ? 'active' : ''}" data-preset="${p.id}" type="button" ${host ? '' : 'disabled'}>
+        <strong>${escapeHtml(p.name)}</strong>
+        <small>${escapeHtml(p.subtitle)}</small>
+      </button>
+    `;
+  }).join('');
+
+  grid.querySelectorAll('[data-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const preset = PRESETS.find((p) => p.id === btn.dataset.preset);
+      if (preset) sendMessage({ type: 'updateSettings', settings: { ...preset.settings } });
+    });
+  });
+
+  const rowsConfig = [
+    {
+      label: 'Totale speeltijd',
+      value: formatDuration(s.settings.gameDurationSeconds),
+      minus: () => ({ ...s.settings, preset: null, gameDurationSeconds: Math.max(300, s.settings.gameDurationSeconds - (s.settings.gameDurationSeconds <= 3600 ? 300 : 1800)) }),
+      plus: () => ({ ...s.settings, preset: null, gameDurationSeconds: Math.min(28800, s.settings.gameDurationSeconds + (s.settings.gameDurationSeconds < 3600 ? 300 : 1800)) }),
+    },
+    {
+      label: 'Voorsprong vluchteling',
+      value: formatDuration(s.settings.headStartSeconds),
+      minus: () => ({ ...s.settings, preset: null, headStartSeconds: Math.max(0, s.settings.headStartSeconds - (s.settings.headStartSeconds <= 120 ? 30 : 300)) }),
+      plus: () => ({ ...s.settings, preset: null, headStartSeconds: Math.min(3600, s.settings.headStartSeconds + (s.settings.headStartSeconds < 120 ? 30 : 300)) }),
+    },
+    {
+      label: 'GPS ping-interval',
+      value: formatDuration(s.settings.pingIntervalSeconds),
+      minus: () => ({ ...s.settings, preset: null, pingIntervalSeconds: Math.max(10, s.settings.pingIntervalSeconds - (s.settings.pingIntervalSeconds <= 120 ? 10 : 60)) }),
+      plus: () => ({ ...s.settings, preset: null, pingIntervalSeconds: Math.min(1800, s.settings.pingIntervalSeconds + (s.settings.pingIntervalSeconds < 120 ? 10 : 60)) }),
+    },
+    {
+      label: 'Vangststraal',
+      value: `${s.settings.catchRadiusMeters} m`,
+      minus: () => ({ ...s.settings, preset: null, catchRadiusMeters: Math.max(10, s.settings.catchRadiusMeters - 10) }),
+      plus: () => ({ ...s.settings, preset: null, catchRadiusMeters: Math.min(250, s.settings.catchRadiusMeters + 10) }),
+    },
+    {
+      label: 'Max. voertuigtijd',
+      value: `${s.settings.maxVehicleMinutes} min`,
+      minus: () => ({ ...s.settings, preset: null, maxVehicleMinutes: Math.max(5, s.settings.maxVehicleMinutes - 5) }),
+      plus: () => ({ ...s.settings, preset: null, maxVehicleMinutes: Math.min(60, s.settings.maxVehicleMinutes + 5) }),
+    },
+  ];
+
+  const rowsEl = $('lobby-settings-rows');
+  rowsEl.innerHTML = rowsConfig.map((row, idx) => `
+    <div class="setting-row">
+      <span>${escapeHtml(row.label)}</span>
+      ${host
+        ? `<div class="stepper">
+            <button class="stepper-btn" data-step-idx="${idx}" data-dir="minus" type="button">−</button>
+            <span class="stepper-val mono">${escapeHtml(row.value)}</span>
+            <button class="stepper-btn" data-step-idx="${idx}" data-dir="plus" type="button">+</button>
+          </div>`
+        : `<strong class="mono">${escapeHtml(row.value)}</strong>`
+      }
+    </div>
+  `).join('');
+
+  rowsEl.querySelectorAll('[data-step-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cfg = rowsConfig[Number(btn.dataset.stepIdx)];
+      const next = btn.dataset.dir === 'minus' ? cfg.minus() : cfg.plus();
+      sendMessage({ type: 'updateSettings', settings: next });
+    });
+  });
+
+  const toggle = $('toggle-show-hunters');
+  toggle.checked = Boolean(s.settings.showHuntersToFugitive);
+  toggle.disabled = !host;
+
+  const canStart = host && fugCount >= 1 && huntCount >= 1;
+  $('btn-start-game').classList.toggle('hidden', !host);
+  $('btn-start-game').disabled = !canStart;
+  $('lobby-start-hint').classList.toggle('hidden', !host || canStart);
+  $('lobby-waiting-card').classList.toggle('hidden', host);
+}
+
+function renderGame(s) {
+  renderGameHudOnly();
+  updateGameMap(s);
+}
+
+function renderGameHudOnly() {
+  const s = appState.session;
+  if (!s) return;
+  const now = nowMs();
+  const role = localRole();
+  const isHeadStart = s.phase === 'headStart';
+
+  const roleBadge = $('hud-role-badge');
+  roleBadge.textContent = role === 'fugitive' ? 'VLUCHTELING' : 'JAGER';
+  roleBadge.className = `badge ${role === 'fugitive' ? 'badge-orange' : 'badge-cyan'}`;
+
+  const phaseBadge = $('hud-phase-badge');
+  phaseBadge.textContent = isHeadStart ? 'VOORSPRONG' : 'DE JACHT';
+  phaseBadge.className = `badge ${isHeadStart ? 'badge-amber' : 'badge-orange'}`;
+
+  $('hud-main-label').textContent = isHeadStart ? 'VOORSPRONG EINDIGT OVER' : 'RESTERENDE SPEELTIJD';
+  const mainRem = isHeadStart ? Math.max(0, (s.headStartEndsAt - now) / 1000) : Math.max(0, (s.gameEndsAt - now) / 1000);
+  const mainTimerEl = $('hud-main-timer');
+  mainTimerEl.textContent = formatDuration(mainRem);
+  mainTimerEl.style.color = isHeadStart ? '#FFD60A' : '#FFFFFF';
+
+  $('hud-ping-label').textContent = isHeadStart ? 'EERSTE PING' : 'VOLGENDE PING';
+  const pingRem = Math.max(0, (s.nextPingAt - now) / 1000);
+  $('hud-ping-timer').textContent = formatDuration(pingRem);
+
+  const totalInterval = Math.max(1, isHeadStart ? s.settings.headStartSeconds : s.settings.pingIntervalSeconds);
+  const pct = Math.max(0, Math.min(100, (1 - pingRem / totalInterval) * 100));
+  const fill = $('hud-ping-progress');
+  fill.style.width = `${pct}%`;
+  fill.style.background = isHeadStart ? '#FFD60A' : '#FF5A1F';
+
+  const gpsRow = $('gps-status-row');
+  if (!appState.isSimulation && appState.gpsStatusText) {
+    gpsRow.classList.remove('hidden');
+    $('gps-status-text').textContent = appState.gpsStatusText;
+  } else {
+    gpsRow.classList.add('hidden');
+  }
+
+  $('sim-strip').classList.toggle('hidden', !appState.isSimulation);
+  $('sim-hunt-actions').classList.toggle('hidden', !appState.isSimulation || s.phase !== 'hunting');
+  document.querySelectorAll('.speed-pill').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.speed) === appState.simSpeed);
+  });
+
+  $('reconnect-banner').classList.toggle('hidden', appState.isSimulation || appState.connectionStatus !== 'disconnected');
+
+  const pending = s.pendingCatch;
+  $('pending-catch-banner').classList.toggle('hidden', !pending);
+  if (pending) {
+    $('catch-banner-title').textContent = role === 'fugitive' ? 'VANGST GEMELD — BEVESTIG NU' : 'VANGSTMELDING OPEN';
+    $('catch-banner-sub').textContent = `${pending.hunterName} wacht op reactie • Tik om te openen`;
+  }
+
+  // Distance strip for hunters
+  const latestPing = s.pings[s.pings.length - 1];
+  const distStrip = $('distance-strip');
+  if (role === 'hunter' && latestPing) {
+    distStrip.classList.remove('hidden');
+    $('distance-ping-label').textContent = `Laatste ping #${latestPing.index}`;
+    const myLoc = viewerCoordinate();
+    if (myLoc) {
+      const dist = geoDistanceMeters(myLoc, latestPing.coordinate);
+      const dir = compassDirectionDutch(geoBearingDegrees(myLoc, latestPing.coordinate));
+      $('distance-value').textContent = `${formatDistanceDutch(dist)} • ${dir}`;
+    } else {
+      $('distance-value').textContent = `${formatDuration((now - latestPing.timestamp) / 1000)} geleden`;
+    }
+  } else {
+    distStrip.classList.add('hidden');
+  }
+
+  $('action-pings-label').textContent = `Pings (${s.pings.length})`;
+
+  const primaryBtn = $('btn-primary-action');
+  if (s.phase === 'hunting' && role === 'hunter') {
+    primaryBtn.classList.remove('hidden', 'mode-orange');
+    primaryBtn.textContent = '✋ Vangst';
+  } else if (s.phase === 'hunting' && role === 'fugitive') {
+    primaryBtn.classList.remove('hidden');
+    primaryBtn.classList.add('mode-orange');
+    primaryBtn.textContent = '📡 Ping';
+  } else {
+    primaryBtn.classList.add('hidden');
+  }
+
+  // Keep open catch modal updated
+  if (!$('modal-catch').classList.contains('hidden')) {
+    renderCatchModal();
+  }
+}
+
+function renderGameOver(s) {
+  const icon = s.endReason === 'caught' ? '✅' : (s.endReason === 'timeExpired' ? '🏆' : '🏁');
+  const title = s.endReason === 'caught'
+    ? 'DE VLUCHTELING IS GEPAKT!'
+    : (s.endReason === 'timeExpired' ? 'DE VLUCHTELING IS ONTSNAPT!' : 'SPEL BEËINDIGD');
+  const sub = s.endReason === 'caught'
+    ? 'Team Jagers heeft de klopjacht gewonnen.'
+    : (s.endReason === 'timeExpired' ? 'De tijd is om — knap uit handen gebleven!' : 'De spelleider heeft deze ronde gestopt.');
+
+  $('gameover-icon').textContent = icon;
+  $('gameover-title').textContent = title;
+  $('gameover-subtitle').textContent = sub;
+
+  const winnerLabel = s.winner === 'hunters' ? 'Jagers' : (s.winner === 'fugitive' ? 'Vluchteling' : 'Geen winnaar');
+  $('stat-winner').textContent = winnerLabel;
+  $('stat-winner').className = s.winner === 'hunters' ? 'text-cyan' : (s.winner === 'fugitive' ? 'text-orange' : '');
+
+  const elapsed = s.startedAt ? ((s.finishedAt || nowMs()) - s.startedAt) / 1000 : 0;
+  $('stat-duration').textContent = formatDuration(elapsed);
+  $('stat-pings').textContent = String(s.pings.length);
+
+  let totalDist = 0;
+  for (let i = 1; i < s.pings.length; i += 1) {
+    totalDist += geoDistanceMeters(s.pings[i - 1].coordinate, s.pings[i].coordinate);
+  }
+  $('stat-distance').textContent = formatDistanceDutch(totalDist);
+
+  $('btn-replay-sim').classList.toggle('hidden', !appState.isSimulation);
+  renderGameOverMap(s);
+}
+
+// Map rendering (Leaflet with Canvas fallback)
+function hasLeaflet() {
+  return typeof window.L !== 'undefined' && typeof window.L.map === 'function';
+}
+
+function searchRadiusMeters(s) {
+  const latest = s.pings[s.pings.length - 1];
+  if (!latest) return s.settings.catchRadiusMeters;
+  const elapsed = Math.max(0, (nowMs() - latest.timestamp) / 1000);
+  const base = Math.max(35, latest.coordinate.accuracyMeters || 25);
+  return Math.min(1500, base + elapsed * 1.4);
+}
+
+function ensureLeafletGameMap() {
+  if (!hasLeaflet()) return false;
+  if (!gameMap) {
+    gameMap = window.L.map('map-container', { zoomControl: false, attributionControl: false })
+      .setView([52.0907, 5.1214], 14);
+    window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19,
+      subdomains: 'abcd',
+    }).addTo(gameMap);
+    gameMapLayers = window.L.layerGroup().addTo(gameMap);
+  }
+  setTimeout(() => gameMap.invalidateSize(), 60);
+  return true;
+}
+
+function updateGameMap(s) {
+  if (!ensureLeafletGameMap()) {
+    $('map-container').classList.add('hidden');
+    $('fallback-map-canvas').classList.remove('hidden');
+    drawCanvasMap($('fallback-map-canvas'), s, true);
+    return;
+  }
+
+  $('map-container').classList.remove('hidden');
+  $('fallback-map-canvas').classList.add('hidden');
+  gameMapLayers.clearLayers();
+
+  const pings = s.pings || [];
+  if (pings.length >= 2) {
+    window.L.polyline(pings.map((p) => [p.coordinate.latitude, p.coordinate.longitude]), {
+      color: '#FF5A1F',
+      weight: 3.5,
+      opacity: 0.85,
+      dashArray: '8 6',
+    }).addTo(gameMapLayers);
+  }
+
+  const latest = pings[pings.length - 1];
+  if (latest && s.phase === 'hunting') {
+    window.L.circle([latest.coordinate.latitude, latest.coordinate.longitude], {
+      radius: searchRadiusMeters(s),
+      color: '#FF5A1F',
+      weight: 1.5,
+      opacity: 0.65,
+      fillColor: '#FF5A1F',
+      fillOpacity: 0.14,
+    }).addTo(gameMapLayers);
+  }
+
+  for (const ping of pings) {
+    const isLatest = latest && ping.id === latest.id;
+    const size = isLatest ? 30 : 24;
+    const icon = window.L.divIcon({
+      className: '',
+      html: `<div class="jacht-ping-marker ${isLatest ? 'latest' : ''}" style="width:${size}px;height:${size}px;">${ping.index}</div>`,
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+    });
+    window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon }).addTo(gameMapLayers);
+  }
+
+  for (const p of s.players) {
+    if (p.role === 'hunter' && p.lastLocation) {
+      const label = p.id === appState.localPlayerId ? 'Jij' : p.name;
+      const icon = window.L.divIcon({
+        className: '',
+        html: `<div class="jacht-hunter-marker"><div class="jacht-hunter-dot">◎</div><span class="jacht-marker-label">${escapeHtml(label)}</span></div>`,
+        iconSize: [60, 42],
+        iconAnchor: [30, 12],
+      });
+      window.L.marker([p.lastLocation.latitude, p.lastLocation.longitude], { icon }).addTo(gameMapLayers);
+    }
+  }
+
+  if (localRole() === 'fugitive' && appState.fugitiveLiveLocation) {
+    const icon = window.L.divIcon({
+      className: '',
+      html: '<div class="jacht-fugitive-marker">🏃</div>',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+    });
+    window.L.marker([appState.fugitiveLiveLocation.latitude, appState.fugitiveLiveLocation.longitude], { icon }).addTo(gameMapLayers);
+  }
+
+  if (!appState.hasCenteredGameMap) {
+    centerGameMap();
+    appState.hasCenteredGameMap = true;
+  }
+}
+
+function centerGameMap() {
+  const s = appState.session;
+  if (!s || !gameMap) return;
+  const target = (localRole() === 'fugitive' && appState.fugitiveLiveLocation)
+    || s.pings[s.pings.length - 1]?.coordinate
+    || viewerCoordinate();
+  if (target) {
+    gameMap.setView([target.latitude, target.longitude], 15, { animate: true });
+  }
+}
+
+function renderGameOverMap(s) {
+  if (!hasLeaflet()) {
+    $('gameover-map').classList.add('hidden');
+    $('gameover-fallback-canvas').classList.remove('hidden');
+    drawCanvasMap($('gameover-fallback-canvas'), s, false);
+    return;
+  }
+  $('gameover-map').classList.remove('hidden');
+  $('gameover-fallback-canvas').classList.add('hidden');
+  if (!gameoverMap) {
+    gameoverMap = window.L.map('gameover-map', { zoomControl: false, attributionControl: false })
+      .setView([52.0907, 5.1214], 13);
+    window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19,
+      subdomains: 'abcd',
+    }).addTo(gameoverMap);
+    gameoverLayers = window.L.layerGroup().addTo(gameoverMap);
+  }
+  gameoverLayers.clearLayers();
+  const coords = s.pings.map((p) => [p.coordinate.latitude, p.coordinate.longitude]);
+  if (coords.length >= 2) {
+    const line = window.L.polyline(coords, { color: '#FF5A1F', weight: 3.5, dashArray: '8 6' }).addTo(gameoverLayers);
+    setTimeout(() => {
+      gameoverMap.invalidateSize();
+      gameoverMap.fitBounds(line.getBounds().pad(0.28));
+    }, 80);
+  } else if (coords.length === 1) {
+    setTimeout(() => {
+      gameoverMap.invalidateSize();
+      gameoverMap.setView(coords[0], 15);
+    }, 80);
+  }
+  for (const ping of s.pings) {
+    const icon = window.L.divIcon({
+      className: '',
+      html: `<div class="jacht-ping-marker ${ping.index === s.pings.length ? 'latest' : ''}" style="width:24px;height:24px;">${ping.index}</div>`,
+      iconSize: [24, 24],
+      iconAnchor: [12, 12],
+    });
+    window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon }).addTo(gameoverLayers);
+  }
+}
+
+// Offline tactical radar Canvas fallback when external map tiles are blocked
+function drawCanvasMap(canvas, s, showHunters) {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(200, rect.width || window.innerWidth);
+  const h = Math.max(200, rect.height || 240);
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  ctx.fillStyle = '#0D0F14';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle tactical grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 36) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+  for (let y = 0; y < h; y += 36) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+
+  const pts = [];
+  for (const p of s.pings) pts.push(p.coordinate);
+  if (showHunters) {
+    for (const pl of s.players) if (pl.role === 'hunter' && pl.lastLocation) pts.push(pl.lastLocation);
+  }
+  if (localRole() === 'fugitive' && appState.fugitiveLiveLocation) pts.push(appState.fugitiveLiveLocation);
+  if (pts.length === 0) return;
+
+  const lats = pts.map((p) => p.latitude);
+  const lons = pts.map((p) => p.longitude);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLon = Math.min(...lons);
+  const maxLon = Math.max(...lons);
+  const padLat = Math.max(0.004, (maxLat - minLat) * 0.45);
+  const padLon = Math.max(0.006, (maxLon - minLon) * 0.45);
+  const toXY = (c) => [
+    ((c.longitude - (minLon - padLon)) / ((maxLon - minLon) + padLon * 2)) * w,
+    h - ((c.latitude - (minLat - padLat)) / ((maxLat - minLat) + padLat * 2)) * h,
+  ];
+
+  if (s.pings.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = '#FF5A1F';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    s.pings.forEach((p, idx) => {
+      const [x, y] = toXY(p.coordinate);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  for (const ping of s.pings) {
+    const [x, y] = toXY(ping.coordinate);
+    const isLatest = ping.index === s.pings.length;
+    ctx.beginPath();
+    ctx.arc(x, y, isLatest ? 14 : 11, 0, Math.PI * 2);
+    ctx.fillStyle = isLatest ? '#FF5A1F' : '#1F2532';
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(ping.index), x, y);
+  }
+
+  if (showHunters) {
+    for (const pl of s.players) {
+      if (pl.role === 'hunter' && pl.lastLocation) {
+        const [x, y] = toXY(pl.lastLocation);
+        ctx.beginPath();
+        ctx.arc(x, y, 9, 0, Math.PI * 2);
+        ctx.fillStyle = '#00D4FF';
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+// Modals
+function openModal(id) {
+  $(id).classList.remove('hidden');
+}
+
+function closeModal(id) {
+  $(id).classList.add('hidden');
+}
+
+function openRulesModal() {
+  const settings = appState.session?.settings || PRESETS[0].settings;
+  const sections = getRuleSections(settings);
+  $('rules-content').innerHTML = `
+    <div class="card card-orange">
+      <div style="display:flex;justify-content:space-around;text-align:center;">
+        <div><span class="micro-label">SPEELTIJD</span><strong class="mono text-orange">${formatDuration(settings.gameDurationSeconds)}</strong></div>
+        <div><span class="micro-label">VOORSPRONG</span><strong class="mono text-orange">${formatDuration(settings.headStartSeconds)}</strong></div>
+        <div><span class="micro-label">PING</span><strong class="mono text-orange">${formatDuration(settings.pingIntervalSeconds)}</strong></div>
+      </div>
+    </div>
+    ${sections.map((sec) => `
+      <div class="card">
+        <strong style="font-size:15px;">${escapeHtml(sec.title)}</strong>
+        <p class="muted">${escapeHtml(sec.summary)}</p>
+        <ul style="margin:0;padding-left:18px;font-size:12.5px;color:rgba(255,255,255,0.72);display:flex;flex-direction:column;gap:4px;">
+          ${sec.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}
+        </ul>
+      </div>
+    `).join('')}
+  `;
+  openModal('modal-rules');
+}
+
+function openPingsModal() {
+  const s = appState.session;
+  if (!s) return;
+  $('tab-pings').textContent = `GPS-Pings (${s.pings.length})`;
+  $('tab-events').textContent = `Logboek (${s.events.length})`;
+  $('tab-pings').classList.toggle('active', appState.historyTab === 'pings');
+  $('tab-events').classList.toggle('active', appState.historyTab === 'events');
+  $('pings-list').classList.toggle('hidden', appState.historyTab !== 'pings');
+  $('events-list').classList.toggle('hidden', appState.historyTab !== 'events');
+
+  const fmtTime = (ms) => new Date(ms).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const myLoc = viewerCoordinate();
+
+  if (s.pings.length === 0) {
+    $('pings-list').innerHTML = '<div class="card center-card"><p class="muted">Nog geen GPS-pings ontvangen.</p></div>';
+  } else {
+    $('pings-list').innerHTML = [...s.pings].reverse().map((ping) => {
+      const isLatest = ping.index === s.pings.length;
+      const ago = formatDuration(Math.max(0, (nowMs() - ping.timestamp) / 1000));
+      let right = '';
+      if (myLoc) {
+        const d = geoDistanceMeters(myLoc, ping.coordinate);
+        const dir = compassDirectionDutch(geoBearingDegrees(myLoc, ping.coordinate));
+        right = `<div class="text-right"><strong class="mono text-cyan" style="font-size:13px;">${formatDistanceDutch(d)}</strong><div class="muted-small">Richting ${dir}</div></div>`;
+      }
+      return `
+        <button class="ping-item ${isLatest ? 'latest' : ''}" data-focus-ping="${ping.index}" type="button">
+          <div class="ping-num">#${ping.index}</div>
+          <div style="flex:1;">
+            <strong class="mono" style="font-size:13.5px;">${fmtTime(ping.timestamp)}</strong>
+            ${ping.isManual ? ' <span class="badge badge-cyan">HANDMATIG</span>' : ''}
+            <div class="muted-small">${ago} geleden</div>
+          </div>
+          ${right}
+        </button>
+      `;
+    }).join('');
+
+    $('pings-list').querySelectorAll('[data-focus-ping]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = s.pings.find((p) => p.index === Number(btn.dataset.focusPing));
+        if (target && gameMap) {
+          gameMap.setView([target.coordinate.latitude, target.coordinate.longitude], 16, { animate: true });
+        }
+        closeModal('modal-pings');
+      });
+    });
+  }
+
+  $('events-list').innerHTML = [...s.events].reverse().map((ev) => `
+    <div class="event-row">
+      <span class="mono muted-small">${fmtTime(ev.timestamp)}</span>
+      <span>${escapeHtml(ev.message)}</span>
+    </div>
+  `).join('');
+
+  openModal('modal-pings');
+}
+
+function openCatchModal() {
+  renderCatchModal();
+  openModal('modal-catch');
+}
+
+function renderCatchModal() {
+  const s = appState.session;
+  if (!s) return;
+  const body = $('catch-modal-body');
+  const pending = s.pendingCatch;
+
+  if (!pending) {
+    const myLoc = viewerCoordinate();
+    const latest = s.pings[s.pings.length - 1];
+    const distLine = myLoc && latest
+      ? `<div class="card card-compact"><div class="setting-row"><span>Afstand tot laatste ping</span><strong class="mono text-cyan">${formatDistanceDutch(geoDistanceMeters(myLoc, latest.coordinate))}</strong></div></div>`
+      : '';
+    body.innerHTML = `
+      <div class="center-card" style="display:flex;flex-direction:column;gap:8px;">
+        <div style="font-size:44px;">✋</div>
+        <h3 style="margin:0;font-size:21px;">Vangst melden</h3>
+        <p class="muted">Heb je de vluchteling aangetikt of sta je binnen ${s.settings.catchRadiusMeters} m?</p>
+      </div>
+      ${distLine}
+      <input id="input-catch-note" class="text-input" type="text" maxlength="120" placeholder="Korte notitie (optioneel), bijv. 'Bij de Dom!'">
+      <button id="btn-submit-catch" class="btn btn-red" type="button">🚨 VANGST MELDEN!</button>
+    `;
+    $('btn-submit-catch').addEventListener('click', () => {
+      const note = $('input-catch-note').value || '';
+      const loc = viewerCoordinate();
+      sendMessage({
+        type: 'requestCatch',
+        note,
+        latitude: loc?.latitude,
+        longitude: loc?.longitude,
+      });
+    });
+    return;
+  }
+
+  const role = localRole();
+  const distHtml = pending.distanceMeters !== null && pending.distanceMeters !== undefined
+    ? `<div class="setting-row"><span>GPS-afstand</span><strong class="mono ${pending.distanceMeters <= s.settings.catchRadiusMeters ? 'text-green' : 'text-amber'}">${formatDistanceDutch(pending.distanceMeters)}</strong></div>`
+    : '';
+  const noteHtml = pending.note ? `<div class="divider"></div><p class="muted" style="font-style:italic;">"${escapeHtml(pending.note)}"</p>` : '';
+
+  body.innerHTML = `
+    <div class="center-card" style="display:flex;flex-direction:column;gap:8px;">
+      <div style="font-size:44px;">🔔</div>
+      <h3 style="margin:0;font-size:21px;">${role === 'fugitive' ? 'Ben je gepakt?' : 'Wachten op bevestiging'}</h3>
+    </div>
+    <div class="card card-red">
+      <div class="setting-row"><span>Gemeld door</span><strong>${escapeHtml(pending.hunterName)}</strong></div>
+      ${distHtml}
+      ${noteHtml}
+    </div>
+    ${role === 'fugitive'
+      ? `
+        <button id="btn-catch-accept" class="btn btn-red" type="button">✅ Bevestig vangst (ik ben gepakt)</button>
+        <button id="btn-catch-reject" class="btn btn-secondary" type="button">✕ Niet gepakt (afwijzen)</button>
+      `
+      : `
+        <p class="muted" style="text-align:center;">Wachten tot de vluchteling reageert...</p>
+        ${isLocalHost() ? '<button id="btn-catch-force" class="btn btn-orange" type="button">👑 Forceer vangst (Spelleider)</button>' : ''}
+      `
+    }
+  `;
+
+  const acceptBtn = $('btn-catch-accept');
+  if (acceptBtn) {
+    acceptBtn.addEventListener('click', () => {
+      sendMessage({ type: 'respondCatch', accept: true, forceByHost: false });
+      closeModal('modal-catch');
+    });
+  }
+  const rejectBtn = $('btn-catch-reject');
+  if (rejectBtn) {
+    rejectBtn.addEventListener('click', () => {
+      sendMessage({ type: 'respondCatch', accept: false, forceByHost: false });
+      closeModal('modal-catch');
+    });
+  }
+  const forceBtn = $('btn-catch-force');
+  if (forceBtn) {
+    forceBtn.addEventListener('click', () => {
+      sendMessage({ type: 'respondCatch', accept: true, forceByHost: true });
+      closeModal('modal-catch');
+    });
+  }
+}
+
+// Event bindings
+function bindEvents() {
+  const nameInput = $('input-player-name');
+  nameInput.value = appState.playerName;
+  nameInput.addEventListener('input', () => {
+    appState.playerName = nameInput.value;
+    localStorage.setItem(STORAGE_KEYS.playerName, nameInput.value);
+  });
+
+  const codeInput = $('input-room-code');
+  codeInput.addEventListener('input', () => {
+    codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    updateHomeControls();
+  });
+
+  $('btn-create-room').addEventListener('click', () => {
+    connectOnline({
+      type: 'createRoom',
+      playerName: cleanName(),
+      settings: { ...PRESETS[0].settings },
+    });
+  });
+
+  $('btn-join-room').addEventListener('click', () => {
+    const code = codeInput.value.trim().toUpperCase();
+    if (code.length < 4) return;
+    connectOnline({
+      type: 'joinRoom',
+      roomCode: code,
+      playerName: cleanName(),
+    });
+  });
+
+  $('btn-resume').addEventListener('click', () => {
+    if (!appState.lastRoomCode || !appState.lastPlayerId) return;
+    connectOnline({
+      type: 'joinRoom',
+      roomCode: appState.lastRoomCode,
+      playerName: cleanName(),
+      playerId: appState.lastPlayerId,
+    });
+  });
+
+  $('btn-resume-dismiss').addEventListener('click', () => {
+    clearResumeCredentials();
+    updateHomeControls();
+  });
+
+  document.querySelectorAll('[data-sim-role]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.simRole = btn.dataset.simRole;
+      document.querySelectorAll('[data-sim-role]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.querySelectorAll('[data-sim-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.simPreset = btn.dataset.simPreset;
+      document.querySelectorAll('[data-sim-preset]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  $('btn-start-sim').addEventListener('click', startSimulation);
+  $('btn-home-rules').addEventListener('click', openRulesModal);
+  $('btn-lobby-rules').addEventListener('click', openRulesModal);
+  $('btn-open-rules').addEventListener('click', openRulesModal);
+
+  $('btn-lobby-back').addEventListener('click', () => leaveSession(true));
+
+  $('btn-copy-code').addEventListener('click', async () => {
+    const code = appState.session?.roomCode;
+    if (!code) return;
+    try { await navigator.clipboard.writeText(code); } catch { /* ignore */ }
+    showToast('Gekopieerd!', `Spelcode ${code} staat op je klembord.`, 'success');
+  });
+
+  $('btn-share-link').addEventListener('click', async () => {
+    const code = appState.session?.roomCode;
+    if (!code) return;
+    const shareUrl = `${location.origin}/?join=${encodeURIComponent(code)}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'Jachtseizoen', text: `Doe mee met Jachtseizoen! Spelcode: ${code}`, url: shareUrl });
+        return;
+      } catch { /* cancelled or fallback */ }
+    }
+    try { await navigator.clipboard.writeText(shareUrl); } catch { /* ignore */ }
+    showToast('Uitnodigingslink gekopieerd!', shareUrl, 'success');
+  });
+
+  $('toggle-show-hunters').addEventListener('change', (e) => {
+    if (!appState.session || !isLocalHost()) return;
+    sendMessage({
+      type: 'updateSettings',
+      settings: { ...appState.session.settings, preset: null, showHuntersToFugitive: Boolean(e.target.checked) },
+    });
+  });
+
+  $('btn-start-game').addEventListener('click', () => {
+    sendMessage({ type: 'startGame', allowSinglePlayer: false });
+  });
+
+  $('btn-game-exit').addEventListener('click', () => {
+    if (isLocalHost() && appState.session?.phase !== 'finished') {
+      if (confirm('Wil je het spel voor iedereen stoppen? (Annuleren = alleen zelf verlaten)')) {
+        sendMessage({ type: 'endGame' });
+        return;
+      }
+    }
+    if (confirm('Weet je zeker dat je deze spelkamer wilt verlaten?')) {
+      leaveSession(true);
+    }
+  });
+
+  document.querySelectorAll('.speed-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.simSpeed = Number(btn.dataset.speed);
+      if (appState.simClient) appState.simClient.setSpeed(appState.simSpeed);
+      renderGameHudOnly();
+    });
+  });
+
+  $('btn-sim-ping').addEventListener('click', () => sendMessage({ type: 'triggerManualPing' }));
+  $('btn-sim-catch').addEventListener('click', () => appState.simClient?.simulateCatchProximity());
+
+  $('btn-reconnect').addEventListener('click', () => {
+    const code = appState.session?.roomCode || appState.lastRoomCode;
+    const pid = appState.localPlayerId || appState.lastPlayerId;
+    if (!code || !pid) return;
+    connectOnline({ type: 'joinRoom', roomCode: code, playerName: cleanName(), playerId: pid });
+  });
+
+  $('pending-catch-banner').addEventListener('click', openCatchModal);
+  $('btn-open-pings').addEventListener('click', openPingsModal);
+  $('btn-center-map').addEventListener('click', centerGameMap);
+
+  $('btn-primary-action').addEventListener('click', () => {
+    if (localRole() === 'hunter') openCatchModal();
+    else sendMessage({ type: 'triggerManualPing' });
+  });
+
+  $('btn-replay-sim').addEventListener('click', startSimulation);
+  $('btn-go-home').addEventListener('click', () => leaveSession(true));
+
+  $('toast-banner').addEventListener('click', () => $('toast-banner').classList.add('hidden'));
+
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+  });
+  document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) backdrop.classList.add('hidden');
+    });
+  });
+
+  $('tab-pings').addEventListener('click', () => { appState.historyTab = 'pings'; openPingsModal(); });
+  $('tab-events').addEventListener('click', () => { appState.historyTab = 'events'; openPingsModal(); });
+
+  // Auto-fill ?join=CODE invite link
+  const params = new URLSearchParams(location.search);
+  const joinParam = params.get('join');
+  if (joinParam) {
+    codeInput.value = joinParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    history.replaceState({}, '', location.pathname);
+  }
+}
+
+// Register service worker for PWA install & offline shell
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+bindEvents();
+updateHomeControls();
+renderActiveScreen();

@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0D0F14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Jachtseizoen">
+  <title>Jachtseizoen — iPhone &amp; Android</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Floating Alert Toast -->
+    <button id="toast-banner" class="toast-banner hidden" type="button" aria-live="assertive">
+      <span id="toast-icon" class="toast-icon"></span>
+      <span class="toast-body">
+        <strong id="toast-title"></strong>
+        <span id="toast-text"></span>
+      </span>
+    </button>
+
+    <!-- HOME VIEW -->
+    <main id="view-home" class="view scroll-view">
+      <div class="home-glow"></div>
+      <div class="content-container">
+        <header class="brand-header">
+          <div class="brand-emblem">
+            <img src="/icon.svg" alt="Jachtseizoen logo" width="76" height="76">
+          </div>
+          <h1 class="brand-title">JACHTSEIZOEN</h1>
+          <p class="brand-subtitle">De ultieme klopjacht voor iPhone &amp; Android</p>
+        </header>
+
+        <!-- Resumable session card -->
+        <section id="resume-card" class="card card-warning hidden">
+          <div class="resume-row">
+            <div class="resume-info">
+              <strong>Vorige sessie hervatten</strong>
+              <span id="resume-code" class="mono text-amber">Kamer ------</span>
+            </div>
+            <button id="btn-resume" class="pill-btn pill-amber" type="button">Hervat</button>
+            <button id="btn-resume-dismiss" class="icon-btn" type="button" aria-label="Verberg">✕</button>
+          </div>
+        </section>
+
+        <!-- Player name -->
+        <section class="card">
+          <label class="field-label" for="input-player-name">JOUW SPELERSNAAM</label>
+          <input id="input-player-name" class="text-input" type="text" maxlength="24" placeholder="Bijv. Bram, Lisa..." autocomplete="name">
+        </section>
+
+        <!-- Live Multiplayer -->
+        <section class="card card-cyan">
+          <div class="card-head">
+            <div>
+              <h2>Live Multiplayer <span class="badge badge-cyan">iOS &amp; ANDROID</span></h2>
+              <p class="muted">Cross-play via één spelcode — geen app installeren nodig</p>
+            </div>
+          </div>
+
+          <button id="btn-create-room" class="btn btn-cyan" type="button">
+            + Nieuw Live Spel Maken
+          </button>
+
+          <div class="divider"></div>
+
+          <div class="join-row">
+            <input id="input-room-code" class="text-input code-input" type="text" maxlength="6" placeholder="SPELCODE" autocomplete="off" autocapitalize="characters">
+            <button id="btn-join-room" class="btn btn-secondary" type="button" disabled>Deelnemen</button>
+          </div>
+        </section>
+
+        <!-- Simulation Mode -->
+        <section class="card card-orange">
+          <div class="card-head">
+            <div>
+              <h2>Direct testen (Simulatie) <span class="badge badge-orange">OFFLINE</span></h2>
+              <p class="muted">Speel solo in Utrecht Centrum met AI-spelers</p>
+            </div>
+          </div>
+
+          <div class="segmented" role="group" aria-label="Speel als">
+            <button class="seg-btn active" type="button" data-sim-role="hunter">Jager</button>
+            <button class="seg-btn" type="button" data-sim-role="fugitive">Vluchteling</button>
+          </div>
+
+          <div class="preset-mini-row">
+            <button class="mini-pill active" type="button" data-sim-preset="demoSneltest">Demo</button>
+            <button class="mini-pill" type="button" data-sim-preset="snelPotje">1 uur</button>
+            <button class="mini-pill" type="button" data-sim-preset="stukTVKlassiek">4 uur</button>
+          </div>
+
+          <button id="btn-start-sim" class="btn btn-orange" type="button">
+            ▶ Simulatiemodus starten
+          </button>
+        </section>
+
+        <!-- Rules button -->
+        <button id="btn-home-rules" class="btn btn-secondary" type="button">
+          📖 Spelregels &amp; StukTV-format bekijken
+        </button>
+
+        <!-- Install / HTTPS hint -->
+        <section id="install-card" class="card card-compact">
+          <details>
+            <summary class="details-summary">📲 Op beginscherm zetten (iPhone &amp; Android)</summary>
+            <div class="install-tips">
+              <p><strong>iPhone (Safari):</strong> tik onderin op <em>Deel</em> → <em>Zet op beginscherm</em>.</p>
+              <p><strong>Android (Chrome):</strong> tik op menu <em>⋮</em> → <em>Toevoegen aan startscherm</em> / <em>App installeren</em>.</p>
+              <p id="https-warning" class="https-warning hidden">
+                ⚠️ <strong>Let op voor live GPS:</strong> telefoons staan echte GPS alleen toe via <code>https://</code> (of <code>localhost</code>). Gebruik een gratis HTTPS-tunnel (zoals <code>cloudflared</code>) of zet de server gratis online via <code>render.yaml</code>.
+              </p>
+            </div>
+          </details>
+        </section>
+      </div>
+    </main>
+
+    <!-- LOBBY VIEW -->
+    <main id="view-lobby" class="view scroll-view hidden">
+      <div class="content-container">
+        <div class="top-bar">
+          <button id="btn-lobby-back" class="link-btn" type="button">‹ Terug</button>
+          <span id="lobby-mode-badge" class="badge badge-cyan">LIVE LOBBY</span>
+          <button id="btn-lobby-rules" class="icon-btn" type="button" aria-label="Spelregels">📖</button>
+        </div>
+
+        <section class="card card-cyan center-card">
+          <span class="field-label">SPELCODE</span>
+          <div id="lobby-room-code" class="big-code mono">------</div>
+          <div class="share-row">
+            <button id="btn-copy-code" class="pill-btn pill-cyan" type="button">Kopieer code</button>
+            <button id="btn-share-link" class="pill-btn pill-orange" type="button">Deel link</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <span id="lobby-player-count" class="field-label">SPELERS (0)</span>
+            <div class="badge-group">
+              <span id="lobby-fug-count" class="badge badge-orange">0 VLUCHT.</span>
+              <span id="lobby-hunt-count" class="badge badge-cyan">0 JAGERS</span>
+            </div>
+          </div>
+          <div id="lobby-players-list" class="players-list"></div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <span class="field-label">SPELINSTELLINGEN</span>
+            <span id="lobby-host-hint" class="muted-small hidden">Alleen spelleider</span>
+          </div>
+
+          <div id="lobby-presets-grid" class="presets-grid"></div>
+          <div class="divider"></div>
+          <div id="lobby-settings-rows" class="settings-rows"></div>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Vluchteling ziet jagers</strong>
+              <small>Uit = klassieke StukTV-regels</small>
+            </span>
+            <input id="toggle-show-hunters" type="checkbox">
+          </label>
+        </section>
+
+        <div id="lobby-footer" class="lobby-footer">
+          <p id="lobby-start-hint" class="warning-text hidden">Wijs minimaal 1 Vluchteling en 1 Jager toe om te starten.</p>
+          <button id="btn-start-game" class="btn btn-orange" type="button">🔥 START JACHT</button>
+          <div id="lobby-waiting-card" class="card center-card hidden">
+            <p class="muted">Wachten tot de spelleider het spel start...</p>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ACTIVE GAME VIEW -->
+    <main id="view-game" class="view game-view hidden">
+      <div id="map-container" class="map-layer"></div>
+      <canvas id="fallback-map-canvas" class="map-layer hidden"></canvas>
+
+      <div class="game-hud">
+        <div class="hud-top">
+          <div class="hud-card">
+            <div class="hud-badge-row">
+              <span id="hud-role-badge" class="badge badge-cyan">JAGER</span>
+              <span id="hud-phase-badge" class="badge badge-amber">VOORSPRONG</span>
+              <button id="btn-game-exit" class="icon-btn icon-circle" type="button" aria-label="Spel verlaten">✕</button>
+            </div>
+
+            <div class="hud-timers">
+              <div>
+                <span id="hud-main-label" class="micro-label">VOORSPRONG EINDIGT OVER</span>
+                <div id="hud-main-timer" class="timer-main mono">00:00</div>
+              </div>
+              <div class="text-right">
+                <span id="hud-ping-label" class="micro-label">EERSTE PING</span>
+                <div id="hud-ping-timer" class="timer-sub mono">00:00</div>
+              </div>
+            </div>
+
+            <div class="progress-track">
+              <div id="hud-ping-progress" class="progress-fill"></div>
+            </div>
+
+            <div id="gps-status-row" class="gps-status-row hidden">
+              <span id="gps-status-text">GPS actief</span>
+            </div>
+          </div>
+
+          <div id="sim-strip" class="sim-strip hidden">
+            <div class="sim-speeds">
+              <span class="sim-label">⚡</span>
+              <button class="speed-pill" type="button" data-speed="1">1×</button>
+              <button class="speed-pill active" type="button" data-speed="5">5×</button>
+              <button class="speed-pill" type="button" data-speed="10">10×</button>
+              <button class="speed-pill" type="button" data-speed="30">30×</button>
+            </div>
+            <div id="sim-hunt-actions" class="sim-actions hidden">
+              <button id="btn-sim-ping" class="pill-btn pill-cyan-sm" type="button">Nu pingen</button>
+              <button id="btn-sim-catch" class="pill-btn pill-red-sm" type="button">Test vangst</button>
+            </div>
+          </div>
+
+          <div id="reconnect-banner" class="reconnect-banner hidden">
+            <span>⚠️ Verbinding verbroken</span>
+            <button id="btn-reconnect" class="pill-btn pill-amber" type="button">Opnieuw verbinden</button>
+          </div>
+
+          <button id="pending-catch-banner" class="catch-banner hidden" type="button">
+            <div>
+              <strong id="catch-banner-title">VANGST GEMELD</strong>
+              <span id="catch-banner-sub">Tik om te openen</span>
+            </div>
+            <span>›</span>
+          </button>
+        </div>
+
+        <div class="hud-bottom">
+          <div id="distance-strip" class="distance-strip hidden">
+            <span id="distance-ping-label">Laatste ping #1</span>
+            <strong id="distance-value" class="mono text-cyan">—</strong>
+          </div>
+
+          <div class="action-bar">
+            <button id="btn-open-pings" class="action-btn" type="button">
+              <span>📋</span>
+              <small id="action-pings-label">Pings (0)</small>
+            </button>
+            <button id="btn-open-rules" class="action-btn" type="button">
+              <span>📖</span>
+              <small>Regels</small>
+            </button>
+            <button id="btn-center-map" class="action-btn" type="button">
+              <span>◎</span>
+              <small>Centreer</small>
+            </button>
+            <button id="btn-primary-action" class="action-btn action-primary hidden" type="button">
+              Vangst
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- GAME OVER VIEW -->
+    <main id="view-gameover" class="view scroll-view hidden">
+      <div class="content-container center-stack">
+        <div id="gameover-icon" class="gameover-icon">🏁</div>
+        <h2 id="gameover-title" class="gameover-title">SPEL BEËINDIGD</h2>
+        <p id="gameover-subtitle" class="muted"></p>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="micro-label">WINNAAR</span>
+            <strong id="stat-winner">-</strong>
+          </div>
+          <div class="stat-card">
+            <span class="micro-label">SPEELTIJD</span>
+            <strong id="stat-duration" class="mono">-</strong>
+          </div>
+          <div class="stat-card">
+            <span class="micro-label">GPS-PINGS</span>
+            <strong id="stat-pings" class="text-orange">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="micro-label">ROUTE-AFSTAND</span>
+            <strong id="stat-distance" class="text-cyan">0 m</strong>
+          </div>
+        </div>
+
+        <div class="card map-preview-card">
+          <div id="gameover-map" class="gameover-map"></div>
+          <canvas id="gameover-fallback-canvas" class="gameover-map hidden"></canvas>
+        </div>
+
+        <button id="btn-replay-sim" class="btn btn-orange hidden" type="button">↻ Nieuwe simulatie starten</button>
+        <button id="btn-go-home" class="btn btn-secondary" type="button">🏠 Terug naar startscherm</button>
+      </div>
+    </main>
+
+    <!-- MODAL: RULES -->
+    <div id="modal-rules" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rules-title">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h3 id="rules-title">Spelregels</h3>
+          <button class="icon-btn" type="button" data-close-modal="modal-rules">Sluit</button>
+        </div>
+        <div id="rules-content" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- MODAL: PINGS & LOG -->
+    <div id="modal-pings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pings-title">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h3 id="pings-title">Ping-historie</h3>
+          <button class="icon-btn" type="button" data-close-modal="modal-pings">Sluit</button>
+        </div>
+        <div class="modal-body">
+          <div class="segmented" role="group">
+            <button id="tab-pings" class="seg-btn active" type="button">GPS-Pings (0)</button>
+            <button id="tab-events" class="seg-btn" type="button">Logboek (0)</button>
+          </div>
+          <div id="pings-list" class="history-list"></div>
+          <div id="events-list" class="history-list hidden"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: CATCH VERIFICATION -->
+    <div id="modal-catch" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="catch-title">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h3 id="catch-title">Vangst</h3>
+          <button class="icon-btn" type="button" data-close-modal="modal-catch">Sluit</button>
+        </div>
+        <div id="catch-modal-body" class="modal-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

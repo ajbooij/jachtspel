@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GameStore, haversineDistanceMeters } from '../src/gameStore.js';
+
+function makeMockConn() {
+  const sent = [];
+  return {
+    isOpen: true,
+    sent,
+    send(raw) {
+      sent.push(JSON.parse(raw));
+      return true;
+    },
+    lastOfType(type) {
+      for (let i = sent.length - 1; i >= 0; i -= 1) {
+        if (sent[i].type === type) return sent[i];
+      }
+      return null;
+    },
+  };
+}
+
+test('GameStore enforces single fugitive, strict privacy, pings, catch, and timer expiry', () => {
+  let fakeNow = 1_700_000_000_000;
+  const store = new GameStore({ nowFn: () => fakeNow });
+
+  const hostConn = makeMockConn();
+  const hostSession = { roomCode: null, playerId: null };
+  store.handleMessage(hostConn, hostSession, JSON.stringify({
+    type: 'createRoom',
+    playerName: 'Bram',
+    settings: {
+      gameDurationSeconds: 180,
+      headStartSeconds: 30,
+      pingIntervalSeconds: 60,
+      catchRadiusMeters: 50,
+      maxVehicleMinutes: 20,
+      showHuntersToFugitive: false,
+      preset: 'demoSneltest',
+    },
+  }));
+
+  const roomCode = hostConn.lastOfType('welcome').roomCode;
+  assert.equal(roomCode.length, 6);
+
+  const guestConn = makeMockConn();
+  const guestSession = { roomCode: null, playerId: null };
+  store.handleMessage(guestConn, guestSession, JSON.stringify({
+    type: 'joinRoom',
+    roomCode,
+    playerName: 'Lisa',
+  }));
+
+  const hostId = hostSession.playerId;
+  const guestId = guestSession.playerId;
+
+  // Assign host fugitive -> guest becomes hunter
+  store.handleMessage(hostConn, hostSession, JSON.stringify({
+    type: 'assignRole',
+    targetPlayerId: hostId,
+    role: 'fugitive',
+  }));
+  let state = hostConn.lastOfType('stateSync').state;
+  assert.equal(state.players.find((p) => p.id === hostId).role, 'fugitive');
+  assert.equal(state.players.find((p) => p.id === guestId).role, 'hunter');
+
+  // Start game (headStart = 30s)
+  store.handleMessage(hostConn, hostSession, JSON.stringify({ type: 'startGame' }));
+  state = hostConn.lastOfType('stateSync').state;
+  assert.equal(state.phase, 'headStart');
+
+  // Fugitive updates live location -> hunter MUST NOT receive it
+  store.handleMessage(hostConn, hostSession, JSON.stringify({
+    type: 'updateLocation',
+    latitude: 52.0907,
+    longitude: 5.1214,
+    accuracyMeters: 6,
+  }));
+  store.handleMessage(guestConn, guestSession, JSON.stringify({
+    type: 'updateLocation',
+    latitude: 52.0894,
+    longitude: 5.1102,
+    accuracyMeters: 6,
+  }));
+
+  const hunterSync = guestConn.lastOfType('stateSync');
+  assert.equal(hunterSync.fugitiveLiveLocation, null);
+  assert.equal(hunterSync.state.players.find((p) => p.id === hostId).lastLocation, null);
+
+  // Fugitive does NOT see hunter when showHuntersToFugitive === false
+  const fugSync = hostConn.lastOfType('stateSync');
+  assert.equal(fugSync.fugitiveLiveLocation.latitude, 52.0907);
+  assert.equal(fugSync.state.players.find((p) => p.id === guestId).lastLocation, null);
+
+  // Advance clock past headStart -> hunting + automatic ping #1
+  fakeNow += 30_000;
+  store.tickAll(fakeNow);
+  const afterHeadStart = guestConn.lastOfType('stateSync');
+  assert.equal(afterHeadStart.state.phase, 'hunting');
+  assert.equal(afterHeadStart.state.pings.length, 1);
+  assert.equal(afterHeadStart.state.pings[0].coordinate.latitude, 52.0907);
+  assert.equal(afterHeadStart.fugitiveLiveLocation, null);
+
+  // Catch request -> reject -> request -> accept
+  store.handleMessage(guestConn, guestSession, JSON.stringify({ type: 'requestCatch', note: 'Bij de Dom' }));
+  assert.ok(hostConn.lastOfType('stateSync').state.pendingCatch !== null);
+
+  store.handleMessage(hostConn, hostSession, JSON.stringify({ type: 'respondCatch', accept: false }));
+  assert.equal(guestConn.lastOfType('stateSync').state.pendingCatch, null);
+  assert.equal(guestConn.lastOfType('stateSync').state.phase, 'hunting');
+
+  store.handleMessage(guestConn, guestSession, JSON.stringify({ type: 'requestCatch', note: 'Nu echt!' }));
+  store.handleMessage(hostConn, hostSession, JSON.stringify({ type: 'respondCatch', accept: true }));
+  const caughtState = guestConn.lastOfType('stateSync').state;
+  assert.equal(caughtState.phase, 'finished');
+  assert.equal(caughtState.winner, 'hunters');
+  assert.equal(caughtState.endReason, 'caught');
+
+  // Distance sanity check (Utrecht Centraal -> Domtoren ~780m)
+  const dist = haversineDistanceMeters(
+    { latitude: 52.0894, longitude: 5.1102 },
+    { latitude: 52.0907, longitude: 5.1214 },
+  );
+  assert.ok(dist > 700 && dist < 900);
+});
+
+test('GameStore evicts idle disconnected rooms after roomIdleTtlMs and keeps connected rooms', () => {
+  let fakeNow = 1_700_000_000_000;
+  const store = new GameStore({ nowFn: () => fakeNow, roomIdleTtlMs: 60_000 });
+
+  // Room 1: disconnected after game start -> should be evicted once idle >= TTL
+  const conn1 = makeMockConn();
+  const sess1 = { roomCode: null, playerId: null };
+  store.handleMessage(conn1, sess1, JSON.stringify({ type: 'createRoom', playerName: 'A' }));
+  const code1 = conn1.lastOfType('welcome').roomCode;
+  const room1 = store.rooms.get(code1);
+  room1.phase = 'hunting';
+  store.handleDisconnect(sess1);
+
+  // Room 2: still has a connected player -> must NOT be evicted
+  const conn2 = makeMockConn();
+  const sess2 = { roomCode: null, playerId: null };
+  store.handleMessage(conn2, sess2, JSON.stringify({ type: 'createRoom', playerName: 'B' }));
+  const code2 = conn2.lastOfType('welcome').roomCode;
+
+  assert.equal(store.getRoomCount(), 2);
+
+  // Before TTL: both rooms stay
+  fakeNow += 30_000;
+  store.tickAll(fakeNow);
+  assert.equal(store.getRoomCount(), 2);
+
+  // At TTL: disconnected idle room is evicted, connected room stays
+  fakeNow += 35_000;
+  store.tickAll(fakeNow);
+  assert.equal(store.rooms.has(code1), false);
+  assert.equal(store.rooms.has(code2), true);
+  assert.equal(store.getRoomCount(), 1);
+});
