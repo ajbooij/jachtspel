@@ -772,11 +772,12 @@ function searchRadiusMeters(s) {
 function ensureLeafletGameMap() {
   if (!hasLeaflet()) return false;
   if (!gameMap) {
-    gameMap = window.L.map('map-container', { zoomControl: false, attributionControl: false })
+    gameMap = window.L.map('map-container', { zoomControl: false, attributionControl: true })
       .setView([52.0907, 5.1214], 14);
-    window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    gameMap.attributionControl?.setPrefix(false);
+    window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      subdomains: 'abcd',
+      attribution: '&copy; OpenStreetMap',
     }).addTo(gameMap);
     gameMapLayers = window.L.layerGroup().addTo(gameMap);
   }
@@ -880,11 +881,12 @@ function renderGameOverMap(s) {
   $('gameover-map').classList.remove('hidden');
   $('gameover-fallback-canvas').classList.add('hidden');
   if (!gameoverMap) {
-    gameoverMap = window.L.map('gameover-map', { zoomControl: false, attributionControl: false })
+    gameoverMap = window.L.map('gameover-map', { zoomControl: false, attributionControl: true })
       .setView([52.0907, 5.1214], 13);
-    window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    gameoverMap.attributionControl?.setPrefix(false);
+    window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      subdomains: 'abcd',
+      attribution: '&copy; OpenStreetMap',
     }).addTo(gameoverMap);
     gameoverLayers = window.L.layerGroup().addTo(gameoverMap);
   }
