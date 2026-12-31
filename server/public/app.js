@@ -191,8 +191,16 @@ document.addEventListener('visibilitychange', () => {
   if (appState.session && (appState.session.phase === 'headStart' || appState.session.phase === 'hunting')) {
     acquireWakeLock();
   }
-  if (!appState.isSimulation && appState.session && appState.connectionStatus === 'disconnected') {
-    attemptAutoReconnect(true);
+  if (!appState.isSimulation && appState.session) {
+    if (!appState.ws || appState.ws.readyState !== WebSocket.OPEN) {
+      attemptAutoReconnect(true);
+    } else {
+      try {
+        appState.ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        attemptAutoReconnect(true);
+      }
+    }
   }
 });
 
@@ -1529,8 +1537,15 @@ function bindEvents() {
   const params = new URLSearchParams(location.search);
   const joinParam = params.get('join');
   if (joinParam) {
-    codeInput.value = joinParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    const cleanCode = joinParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    codeInput.value = cleanCode;
     history.replaceState({}, '', location.pathname);
+    if (cleanCode.length >= 4) {
+      setTimeout(() => {
+        showToast(`Uitgenodigd voor kamer ${cleanCode}`, 'Vul je naam in en tik op Deelnemen.', 'info');
+        codeInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+    }
   }
 }
 

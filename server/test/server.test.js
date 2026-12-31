@@ -583,3 +583,47 @@ test("Eva's regels preset issues random challenge on ping and supports trigger/c
     await app.stop();
   }
 });
+
+test('Lobby room survives host WebSocket disconnect while sharing invite link', async () => {
+  const app = createJachtseizoenServer({ port: 0, host: '127.0.0.1', tickIntervalMs: 5000 });
+  const addr = await app.start();
+  try {
+    const host = await connectClient(addr.port);
+    host.send({ type: 'createRoom', playerName: 'Eva' });
+    const hostWelcome = await host.waitFor((m) => m.type === 'welcome');
+    await host.waitFor((m) => m.type === 'stateSync');
+
+    // Simulate mobile browser closing the WebSocket while switching to WhatsApp to share the link
+    host.close();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Friend taps the shared link and joins the lobby -> room MUST still exist!
+    const friend = await connectClient(addr.port);
+    friend.send({ type: 'joinRoom', roomCode: hostWelcome.roomCode, playerName: 'Vriend' });
+    const friendWelcome = await friend.waitFor((m) => m.type === 'welcome');
+    const friendState = await friend.waitFor((m) => m.type === 'stateSync');
+    assert.equal(friendWelcome.roomCode, hostWelcome.roomCode);
+    assert.equal(friendState.state.players.length, 2);
+    assert.equal(friendState.state.players.find((p) => p.id === hostWelcome.playerId).isConnected, false);
+
+    // Host switches back from WhatsApp -> reconnects seamlessly with their playerId
+    const hostBack = await connectClient(addr.port);
+    hostBack.send({
+      type: 'joinRoom',
+      roomCode: hostWelcome.roomCode,
+      playerName: 'Eva',
+      playerId: hostWelcome.playerId,
+    });
+    const backWelcome = await hostBack.waitFor((m) => m.type === 'welcome');
+    const backState = await hostBack.waitFor((m) => m.type === 'stateSync');
+    assert.equal(backWelcome.playerId, hostWelcome.playerId);
+    assert.equal(backState.state.players.length, 2);
+    assert.equal(backState.state.players.find((p) => p.id === hostWelcome.playerId).isHost, true);
+    assert.equal(backState.state.players.find((p) => p.id === hostWelcome.playerId).isConnected, true);
+
+    hostBack.close();
+    friend.close();
+  } finally {
+    await app.stop();
+  }
+});

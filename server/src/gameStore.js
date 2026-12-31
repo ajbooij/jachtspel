@@ -941,13 +941,11 @@ export class GameStore {
     const player = room.players.find((p) => p.id === session.playerId);
     if (!player) return;
 
-    if (room.phase === 'lobby') {
-      this._handleLeaveRoom(session, this.nowFn());
-      return;
-    }
-
-    // Keep player slot during active game so they can reconnect
+    // Keep player slot and room alive across temporary disconnects (including in lobby
+    // when mobile browsers suspend the WebSocket while sharing the invite link via WhatsApp).
+    // Explicit `leaveRoom` removes the player immediately; abandoned rooms expire via roomIdleTtlMs.
     player.isConnected = false;
+    room.lastActivityAt = this.nowFn();
     room.connections.delete(player.id);
     this.broadcastState(room);
   }
