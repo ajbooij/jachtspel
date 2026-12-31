@@ -1,10 +1,10 @@
-const CACHE_NAME = 'jachtseizoen-v7';
+const CACHE_NAME = 'jachtseizoen-v8';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/styles.css',
-  '/app.js',
-  '/sim.js',
+  '/styles.css?v=8',
+  '/app.js?v=8',
+  '/sim.js?v=8',
   '/manifest.webmanifest',
   '/icon.svg',
   '/icon-192.png',
@@ -14,7 +14,13 @@ const APP_SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => Promise.all(
+        APP_SHELL.map(async (url) => {
+          const response = await fetch(url, { cache: 'no-cache' });
+          if (!response.ok) throw new Error(`Failed to cache ${url}: ${response.status}`);
+          await cache.put(url, response);
+        }),
+      ))
       .then(() => self.skipWaiting()),
   );
 });
@@ -37,9 +43,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with cache fallback so updates arrive promptly while remaining offline-resilient
+  // Network-first with cache: 'no-cache' so mobile browsers never serve stale JS/CSS from HTTP disk cache
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response.ok) {
           const clone = response.clone();

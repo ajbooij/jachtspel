@@ -7,7 +7,7 @@ import {
   formatDuration,
   getRuleSections,
   LocalSimulatedClient,
-} from '/sim.js';
+} from '/sim.js?v=8';
 
 const STORAGE_KEYS = {
   playerName: 'jachtseizoen.playerName',
@@ -1580,7 +1580,9 @@ function bindEvents() {
 // Register service worker for PWA install & offline shell
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   });
 }
 
