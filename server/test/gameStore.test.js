@@ -280,3 +280,32 @@ test('GameStore ignores stale socket disconnect after reconnect and exposes priv
   assert.equal(hostView.hasLocation, true);
   assert.equal(hostView.lastLocation, null);
 });
+
+test('GameStore clears pendingCatch and finishes game when last uncaught fugitive leaves', () => {
+  const store = new GameStore();
+  const hostConn = makeMockConn();
+  const hostSess = { roomCode: null, playerId: null };
+  store.handleMessage(hostConn, hostSess, JSON.stringify({
+    type: 'createRoom',
+    playerName: 'Jager',
+    settings: { headStartSeconds: 0, pingIntervalSeconds: 60, gameDurationSeconds: 600 },
+  }));
+  const roomCode = hostConn.lastOfType('welcome').roomCode;
+
+  const fugConn = makeMockConn();
+  const fugSess = { roomCode: null, playerId: null };
+  store.handleMessage(fugConn, fugSess, JSON.stringify({ type: 'joinRoom', roomCode, playerName: 'Vlucht' }));
+  const fugId = fugSess.playerId;
+
+  store.handleMessage(hostConn, hostSess, JSON.stringify({ type: 'startGame' }));
+  store.handleMessage(hostConn, hostSess, JSON.stringify({ type: 'requestCatch', targetFugitiveId: fugId }));
+  assert.ok(hostConn.lastOfType('stateSync').state.pendingCatch !== null);
+
+  // Fugitive leaves mid-game while targeted by pendingCatch -> pendingCatch cleared, hunters win
+  store.handleMessage(fugConn, fugSess, JSON.stringify({ type: 'leaveRoom' }));
+  const finalState = hostConn.lastOfType('stateSync').state;
+  assert.equal(finalState.pendingCatch, null);
+  assert.equal(finalState.phase, 'finished');
+  assert.equal(finalState.winner, 'hunters');
+  assert.equal(finalState.endReason, 'caught');
+});

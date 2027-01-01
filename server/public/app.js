@@ -7,7 +7,7 @@ import {
   formatDuration,
   getRuleSections,
   LocalSimulatedClient,
-} from '/sim.js?v=10';
+} from '/sim.js?v=11';
 
 const FUGITIVE_COLORS = ['#FF5A1F', '#BF5AF2', '#FFD60A', '#30D158', '#FF2D55', '#64D2FF'];
 
@@ -79,6 +79,7 @@ const appState = {
   gpsError: null,
   gpsRefreshTimer: null,
   focusedFugitiveId: null,
+  lastFugitivesStripKey: null,
 };
 
 // DOM references
@@ -583,6 +584,7 @@ function leaveSession(sendLeave = true) {
   appState.renderedCatchKey = null;
   appState.selectedCatchTargetId = null;
   appState.focusedFugitiveId = null;
+  appState.lastFugitivesStripKey = null;
   searchCircleLayers = [];
 
   closeModal('modal-catch');
@@ -978,35 +980,47 @@ function renderGameHudOnly() {
   const fugitives = s.players.filter((p) => p.role === 'fugitive');
   const fugStrip = $('fugitives-strip');
   if (fugitives.length > 1) {
-    const freeCount = fugitives.filter((p) => !p.isCaught).length;
     fugStrip.classList.remove('hidden');
-    fugStrip.innerHTML = `<span class="fugitive-count">${freeCount}/${fugitives.length} vrij</span>`
-      + fugitives.map((f) => {
-        const col = fugitiveColor(s, f.id);
-        const focused = appState.focusedFugitiveId === f.id ? 'focused' : '';
-        const gpsWarn = !appState.isSimulation && !f.isCaught && !f.hasLocation ? ' ⚠️' : '';
-        return `<button class="fugitive-pill ${f.isCaught ? 'caught' : ''} ${focused}" data-focus-fugitive="${escapeHtml(f.id)}" type="button" title="${escapeHtml(f.name)}"><span class="fugitive-dot" style="background:${col}"></span>${escapeHtml(f.name)}${f.isCaught ? ' ✓' : gpsWarn}</button>`;
-      }).join('');
-    fugStrip.querySelectorAll('[data-focus-fugitive]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const fid = btn.dataset.focusFugitive;
-        appState.focusedFugitiveId = fid;
-        const list = (s.pings || []).filter((p) => p.playerId === fid);
-        const last = list[list.length - 1];
-        if (last && gameMap) {
-          gameMap.setView([last.coordinate.latitude, last.coordinate.longitude], 16, { animate: true });
-        } else {
-          const fPlayer = s.players.find((p) => p.id === fid);
-          const reason = fPlayer && !fPlayer.hasLocation
-            ? `${fPlayer.name} stuurt nog geen GPS-signaal.`
-            : `${fPlayer?.name || 'Dit team'} heeft nog geen GPS-ping ontvangen.`;
-          showToast('Nog geen ping', reason, 'warning');
-        }
-        renderGameHudOnly();
-        updateGameMap(s);
+    const stripKey = `${fugitives.map((f) => `${f.id}:${f.name}:${Boolean(f.isCaught)}:${Boolean(f.hasLocation)}`).join('|')}@${appState.focusedFugitiveId || ''}`;
+    if (stripKey !== appState.lastFugitivesStripKey) {
+      appState.lastFugitivesStripKey = stripKey;
+      const freeCount = fugitives.filter((p) => !p.isCaught).length;
+      fugStrip.innerHTML = `<span class="fugitive-count">${freeCount}/${fugitives.length} vrij</span>`
+        + fugitives.map((f) => {
+          const col = fugitiveColor(s, f.id);
+          const focused = appState.focusedFugitiveId === f.id ? 'focused' : '';
+          const gpsWarn = !appState.isSimulation && !f.isCaught && !f.hasLocation ? ' ⚠️' : '';
+          return `<button class="fugitive-pill ${f.isCaught ? 'caught' : ''} ${focused}" data-focus-fugitive="${escapeHtml(f.id)}" type="button" title="${escapeHtml(f.name)}"><span class="fugitive-dot" style="background:${col}"></span>${escapeHtml(f.name)}${f.isCaught ? ' ✓' : gpsWarn}</button>`;
+        }).join('');
+      fugStrip.querySelectorAll('[data-focus-fugitive]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const fid = btn.dataset.focusFugitive;
+          if (appState.focusedFugitiveId === fid) {
+            appState.focusedFugitiveId = null;
+            centerGameMap();
+            renderGameHudOnly();
+            updateGameMap(appState.session);
+            return;
+          }
+          appState.focusedFugitiveId = fid;
+          const list = (appState.session?.pings || []).filter((p) => p.playerId === fid);
+          const last = list[list.length - 1];
+          if (last && gameMap) {
+            gameMap.setView([last.coordinate.latitude, last.coordinate.longitude], 16, { animate: true });
+          } else {
+            const fPlayer = appState.session?.players.find((p) => p.id === fid);
+            const reason = fPlayer && !fPlayer.hasLocation
+              ? `${fPlayer.name} stuurt nog geen GPS-signaal.`
+              : `${fPlayer?.name || 'Dit team'} heeft nog geen GPS-ping ontvangen.`;
+            showToast('Nog geen ping', reason, 'warning');
+          }
+          renderGameHudOnly();
+          updateGameMap(appState.session);
+        });
       });
-    });
+    }
   } else {
+    appState.lastFugitivesStripKey = null;
     fugStrip.classList.add('hidden');
   }
   $('sim-hunt-actions').classList.toggle('hidden', !appState.isSimulation || s.phase !== 'hunting');
@@ -1060,25 +1074,31 @@ function renderGameHudOnly() {
     $('catch-banner-sub').textContent = `${pending.hunterName} wacht op reactie • Tik om te openen`;
   }
 
-  // Distance strip for hunters (nearest uncaught fugitive's latest ping)
+  // Distance strip for hunters (focused fugitive if selected, else nearest uncaught fugitive's latest ping)
   const myLoc = viewerCoordinate();
   const distStrip = $('distance-strip');
   let nearestLatest = null;
   if (role === 'hunter' && s.pings.length > 0) {
     const groups = groupPingsByFugitive(s.pings);
-    const uncaughtIds = new Set(fugitives.filter((f) => !f.isCaught).map((f) => f.id));
-    let bestDist = Infinity;
-    for (const [key, list] of groups.entries()) {
-      if (uncaughtIds.size > 0 && key !== 'default' && !uncaughtIds.has(key)) continue;
-      const last = list[list.length - 1];
-      if (myLoc) {
-        const d = geoDistanceMeters(myLoc, last.coordinate);
-        if (d < bestDist) {
-          bestDist = d;
+    if (appState.focusedFugitiveId && groups.has(appState.focusedFugitiveId)) {
+      const focusedList = groups.get(appState.focusedFugitiveId);
+      nearestLatest = focusedList[focusedList.length - 1] || null;
+    }
+    if (!nearestLatest) {
+      const uncaughtIds = new Set(fugitives.filter((f) => !f.isCaught).map((f) => f.id));
+      let bestDist = Infinity;
+      for (const [key, list] of groups.entries()) {
+        if (uncaughtIds.size > 0 && key !== 'default' && !uncaughtIds.has(key)) continue;
+        const last = list[list.length - 1];
+        if (myLoc) {
+          const d = geoDistanceMeters(myLoc, last.coordinate);
+          if (d < bestDist) {
+            bestDist = d;
+            nearestLatest = last;
+          }
+        } else {
           nearestLatest = last;
         }
-      } else {
-        nearestLatest = last;
       }
     }
     if (!nearestLatest) nearestLatest = s.pings[s.pings.length - 1];
@@ -1255,7 +1275,7 @@ function updateGameMap(s) {
         iconSize: showLabel ? [72, 48] : [size, size],
         iconAnchor: showLabel ? [36 - dx, size / 2] : [(size / 2) - dx, size / 2],
       });
-      const zIndexOffset = appState.focusedFugitiveId && key === appState.focusedFugitiveId ? 500 : (isLatest ? 200 : 0);
+      const zIndexOffset = (isLatest ? 1000 : ping.index * 5) + (appState.focusedFugitiveId === key ? 500 : 0);
       window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon, zIndexOffset }).addTo(gameMapLayers);
     }
   }
@@ -1845,7 +1865,12 @@ function bindEvents() {
 
   $('pending-catch-banner').addEventListener('click', openCatchModal);
   $('btn-open-pings').addEventListener('click', openPingsModal);
-  $('btn-center-map').addEventListener('click', centerGameMap);
+  $('btn-center-map').addEventListener('click', () => {
+    appState.focusedFugitiveId = null;
+    centerGameMap();
+    renderGameHudOnly();
+    if (appState.session) updateGameMap(appState.session);
+  });
 
   $('btn-primary-action').addEventListener('click', () => {
     if (localRole() === 'hunter') openCatchModal();

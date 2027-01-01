@@ -1070,12 +1070,34 @@ export class GameStore {
       return;
     }
 
+    if (room.pendingCatch && (room.pendingCatch.hunterId === playerId || room.pendingCatch.targetFugitiveId === playerId)) {
+      room.pendingCatch = null;
+      appendEvent(room, 'catchRejected', `Openstaande vangstmelding geannuleerd omdat ${removed.name} de kamer verliet.`, nowMs);
+    }
+
     if (removed.isHost) {
       room.players[0].isHost = true;
       appendEvent(room, 'system', `${room.players[0].name} is nu de nieuwe spelleider.`, nowMs);
     }
 
     appendEvent(room, 'system', `${removed.name} heeft de kamer verlaten.`, nowMs);
+
+    if ((room.phase === 'headStart' || room.phase === 'hunting') && removed.role === 'fugitive') {
+      const remaining = room.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
+      if (remaining.length === 0) {
+        room.phase = 'finished';
+        room.pendingCatch = null;
+        room.winner = 'hunters';
+        room.endReason = 'caught';
+        room.finishedAt = nowMs;
+        appendEvent(room, 'phaseChanged', `${removed.name} heeft het spel verlaten — alle vluchtelingen zijn uit het spel.`, nowMs);
+        this.broadcastAlert(
+          room,
+          makeAlert('Spel afgelopen!', `${removed.name} heeft het spel verlaten — alle vluchtelingen zijn uit het spel.`, 'info', nowMs),
+        );
+      }
+    }
+
     this.broadcastState(room);
   }
 

@@ -147,9 +147,16 @@ public struct LobbyView: View {
                                         .foregroundStyle(JachtTheme.warningAmber)
                                 }
                             }
-                            Text(player.role.displayName)
-                                .font(.caption)
-                                .foregroundStyle(player.role == .fugitive ? JachtTheme.fugitiveOrange : JachtTheme.hunterCyan)
+                            HStack(spacing: 6) {
+                                Text(player.role.displayName)
+                                    .font(.caption)
+                                    .foregroundStyle(player.role == .fugitive ? JachtTheme.fugitiveOrange : JachtTheme.hunterCyan)
+                                if !viewModel.isSimulationMode {
+                                    Text(player.hasLocation ? "• 📍 GPS" : "• ⏳ Geen GPS")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(player.hasLocation ? JachtTheme.successGreen : JachtTheme.warningAmber)
+                                }
+                            }
                         }
 
                         Spacer()

@@ -149,8 +149,8 @@ export class WebSocketConnection extends EventEmitter {
 
   _handleFrame(fin, opcode, payload) {
     if (opcode === OPCODE_PING) {
-      if (this.isOpen && !this.socket.destroyed) {
-        this.socket.write(encodeFrame(OPCODE_PONG, payload));
+      if (this.isOpen && !this.socket.destroyed && this.socket.writable) {
+        this.socket.write(encodeFrame(OPCODE_PONG, payload), () => {});
       }
       return;
     }
@@ -167,9 +167,9 @@ export class WebSocketConnection extends EventEmitter {
         code = payload.readUInt16BE(0);
         reason = payload.subarray(2).toString('utf8');
       }
-      if (!this.closeSent && !this.socket.destroyed) {
+      if (!this.closeSent && !this.socket.destroyed && this.socket.writable) {
         this.closeSent = true;
-        this.socket.write(encodeFrame(OPCODE_CLOSE, payload.subarray(0, 2)));
+        this.socket.write(encodeFrame(OPCODE_CLOSE, payload.subarray(0, 2)), () => {});
         this.socket.end();
       }
       this._finalizeClose(code, reason);
