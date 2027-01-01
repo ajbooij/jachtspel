@@ -19,39 +19,8 @@ public struct HomeView: View {
                     resumableSessionCard(code: code)
                 }
 
-                TacticalCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("JOUW SPELERSNAAM", systemImage: "person.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(JachtTheme.textMuted)
-                            .tracking(0.8)
-
-                        TextField("Bijv. Bram, Lisa...", text: $viewModel.playerName)
-                            .textFieldStyle(.plain)
-                            .font(.system(.body, design: .rounded).weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(JachtTheme.surfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(JachtTheme.stroke, lineWidth: 1)
-                            )
-                    }
-                }
-
-                multiplayerCard
-
-                serverSettingsCard
-
-                Button {
-                    viewModel.showRulesSheet = true
-                } label: {
-                    Label("Spelregels & StukTV-format bekijken", systemImage: "book.closed.fill")
-                }
-                .buttonStyle(JachtSecondaryButtonStyle(tint: JachtTheme.textSecondary))
-                .padding(.bottom, 16)
+                unifiedHomeCard
+                    .padding(.bottom, 16)
             }
             .padding(.horizontal, 18)
             .padding(.top, 18)
@@ -140,22 +109,27 @@ public struct HomeView: View {
         }
     }
 
-    private var multiplayerCard: some View {
+    private var unifiedHomeCard: some View {
         TacticalCard(borderColor: JachtTheme.hunterCyan.opacity(0.32)) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text("Live Multiplayer")
-                                .font(.system(.headline, design: .rounded).weight(.bold))
-                                .foregroundStyle(.white)
-                            RoleBadge(text: "GPS LIVE", color: JachtTheme.hunterCyan)
-                        }
-                        Text("Maak een kamer of doe mee met een 6-teken spelcode")
-                            .font(.caption)
-                            .foregroundStyle(JachtTheme.textSecondary)
-                    }
-                    Spacer()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("JOUW NAAM")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(JachtTheme.textMuted)
+                        .tracking(0.8)
+
+                    TextField("Bijv. Bram, Lisa...", text: $viewModel.playerName)
+                        .textFieldStyle(.plain)
+                        .font(.system(.body, design: .rounded).weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(JachtTheme.surfaceElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(JachtTheme.stroke, lineWidth: 1)
+                        )
                 }
 
                 Button {
@@ -169,7 +143,7 @@ public struct HomeView: View {
                             Text("Verbinden...")
                         }
                     } else {
-                        Label("Nieuw Live Spel Maken", systemImage: "plus.circle.fill")
+                        Label("Nieuw spel maken", systemImage: "plus.circle.fill")
                     }
                 }
                 .buttonStyle(JachtPrimaryButtonStyle(color: JachtTheme.hunterCyan))
@@ -218,32 +192,55 @@ public struct HomeView: View {
                     .buttonStyle(.plain)
                     .disabled(roomCodeInput.count < 4 || viewModel.isConnecting)
                 }
-            }
-        }
-    }
 
-    private var serverSettingsCard: some View {
-        TacticalCard(padding: 14) {
-            DisclosureGroup(isExpanded: $showServerSettings) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("WebSocket-adres van je Jachtseizoen-server")
-                        .font(.caption)
-                        .foregroundStyle(JachtTheme.textMuted)
-                        .padding(.top, 6)
+                Divider().overlay(JachtTheme.stroke)
 
-                    TextField("ws://localhost:8765/ws", text: $viewModel.serverURLString)
-                        .font(.system(.footnote, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .padding(11)
-                        .background(JachtTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        #if os(iOS)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        #endif
+                HStack(spacing: 8) {
+                    Button {
+                        viewModel.showRulesSheet = true
+                    } label: {
+                        Label("Spelregels", systemImage: "book.closed.fill")
+                            .font(.caption.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .foregroundStyle(JachtTheme.textSecondary)
+                            .background(JachtTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(JachtTheme.stroke, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
 
-                    HStack(spacing: 10) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showServerSettings.toggle()
+                        }
+                    } label: {
+                        Label("Server", systemImage: "server.rack")
+                            .font(.caption.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .foregroundStyle(JachtTheme.textSecondary)
+                            .background(JachtTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(JachtTheme.stroke, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if showServerSettings {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("ws://localhost:8765/ws", text: $viewModel.serverURLString)
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(11)
+                            .background(JachtTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            #if os(iOS)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+
                         Button {
                             Task { await viewModel.checkServerHealth() }
                         } label: {
@@ -255,25 +252,16 @@ public struct HomeView: View {
                             }
                         }
                         .buttonStyle(JachtSecondaryButtonStyle(tint: JachtTheme.hunterCyan))
-                    }
 
-                    if let health = viewModel.serverHealthMessage {
-                        Text(health)
-                            .font(.caption)
-                            .foregroundStyle(health.contains("online") ? JachtTheme.successGreen : JachtTheme.fugitiveOrange)
+                        if let health = viewModel.serverHealthMessage {
+                            Text(health)
+                                .font(.caption)
+                                .foregroundStyle(health.contains("online") ? JachtTheme.successGreen : JachtTheme.fugitiveOrange)
+                        }
                     }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "server.rack")
-                        .foregroundStyle(JachtTheme.textSecondary)
-                    Text("Serverinstellingen")
-                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                        .foregroundStyle(.white)
-                    Spacer()
+                    .padding(.top, 2)
                 }
             }
-            .tint(JachtTheme.textSecondary)
         }
     }
 }

@@ -7,7 +7,7 @@ import {
   formatDuration,
   getRuleSections,
   LocalSimulatedClient,
-} from '/sim.js?v=12';
+} from '/sim.js?v=13';
 
 const FUGITIVE_COLORS = ['#FF5A1F', '#BF5AF2', '#FFD60A', '#30D158', '#FF2D55', '#64D2FF'];
 
@@ -709,7 +709,7 @@ function checkPrePingWarning() {
 function updateHomeControls() {
   const connecting = appState.connectionStatus === 'connecting';
   $('btn-create-room').disabled = connecting;
-  $('btn-create-room').textContent = connecting ? 'Verbinden...' : '+ Nieuw Live Spel Maken';
+  $('btn-create-room').textContent = connecting ? 'Verbinden...' : '+ Nieuw spel maken';
   const code = ($('input-room-code').value || '').trim();
   $('btn-join-room').disabled = connecting || code.length < 4;
 
@@ -1749,6 +1749,9 @@ function bindEvents() {
   });
 
   $('btn-home-rules').addEventListener('click', openRulesModal);
+  $('btn-toggle-install')?.addEventListener('click', () => {
+    $('install-tips')?.classList.toggle('hidden');
+  });
   $('btn-lobby-rules').addEventListener('click', openRulesModal);
   $('btn-open-rules').addEventListener('click', openRulesModal);
 
