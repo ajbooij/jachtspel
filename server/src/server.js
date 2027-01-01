@@ -173,11 +173,11 @@ export function createJachtseizoenServer({
       });
 
       conn.on('close', () => {
-        store.handleDisconnect(session);
+        store.handleDisconnect(session, conn);
       });
 
       conn.on('error', () => {
-        store.handleDisconnect(session);
+        store.handleDisconnect(session, conn);
       });
     },
   });

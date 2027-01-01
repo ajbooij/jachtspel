@@ -415,9 +415,11 @@ public struct GameEngine: Sendable {
 
         copy.players = state.players.map { player in
             var filtered = player
+            filtered.hasLocation = player.lastLocation != nil || player.hasLocation
             if player.id == viewerId {
                 if player.role == .fugitive, let fugitiveLiveLocation {
                     filtered.lastLocation = fugitiveLiveLocation
+                    filtered.hasLocation = true
                 }
             } else if player.role == .fugitive {
                 filtered.lastLocation = nil

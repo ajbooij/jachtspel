@@ -248,3 +248,35 @@ test('GameStore supports multiple separate fugitives with individual pings, priv
   assert.equal(state.winner, 'hunters');
   assert.equal(state.endReason, 'caught');
 });
+
+test('GameStore ignores stale socket disconnect after reconnect and exposes privacy-safe hasLocation', () => {
+  const store = new GameStore();
+  const hostConn = makeMockConn();
+  const hostSess = { roomCode: null, playerId: null };
+  store.handleMessage(hostConn, hostSess, JSON.stringify({ type: 'createRoom', playerName: 'Host' }));
+  const roomCode = hostConn.lastOfType('welcome').roomCode;
+
+  const oldConn = makeMockConn();
+  const oldSess = { roomCode: null, playerId: null };
+  store.handleMessage(oldConn, oldSess, JSON.stringify({ type: 'joinRoom', roomCode, playerName: 'Team A' }));
+  const playerId = oldSess.playerId;
+
+  // Before GPS lock: hasLocation is false
+  assert.equal(hostConn.lastOfType('stateSync').state.players.find((p) => p.id === playerId).hasLocation, false);
+
+  // Reconnect on new socket before old socket's close event fires
+  const newConn = makeMockConn();
+  const newSess = { roomCode: null, playerId: null };
+  store.handleMessage(newConn, newSess, JSON.stringify({ type: 'joinRoom', roomCode, playerName: 'Team A', playerId }));
+
+  // Stale socket closes -> player MUST stay connected with newConn intact
+  store.handleDisconnect(oldSess, oldConn);
+  const afterStale = hostConn.lastOfType('stateSync').state.players.find((p) => p.id === playerId);
+  assert.equal(afterStale.isConnected, true);
+
+  // First GPS lock flips hasLocation: true for host, while lastLocation remains strictly null
+  store.handleMessage(newConn, newSess, JSON.stringify({ type: 'updateLocation', latitude: 52.091, longitude: 5.121 }));
+  const hostView = hostConn.lastOfType('stateSync').state.players.find((p) => p.id === playerId);
+  assert.equal(hostView.hasLocation, true);
+  assert.equal(hostView.lastLocation, null);
+});

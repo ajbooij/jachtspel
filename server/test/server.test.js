@@ -487,7 +487,7 @@ test('Serves PWA index and static assets with expected Content-Type headers', as
     const swRes = await fetch(`${base}/sw.js`);
     assert.equal(swRes.headers.get('cache-control'), 'no-cache');
 
-    for (const noCachePath of ['/app.js', '/styles.css', '/sim.js', '/app.js?v=9']) {
+    for (const noCachePath of ['/app.js', '/styles.css', '/sim.js', '/app.js?v=10']) {
       const res = await fetch(`${base}${noCachePath}`);
       assert.equal(res.status, 200, `Expected 200 for ${noCachePath}`);
       assert.equal(res.headers.get('cache-control'), 'no-cache', `Expected no-cache for ${noCachePath}`);

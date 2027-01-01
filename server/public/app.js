@@ -7,7 +7,7 @@ import {
   formatDuration,
   getRuleSections,
   LocalSimulatedClient,
-} from '/sim.js?v=9';
+} from '/sim.js?v=10';
 
 const FUGITIVE_COLORS = ['#FF5A1F', '#BF5AF2', '#FFD60A', '#30D158', '#FF2D55', '#64D2FF'];
 
@@ -74,6 +74,11 @@ const appState = {
   renderedCatchKey: null,
   lastRadiusUpdateMs: 0,
   selectedCatchTargetId: null,
+  lastGpsFixAt: 0,
+  lastGpsSentAt: 0,
+  gpsError: null,
+  gpsRefreshTimer: null,
+  focusedFugitiveId: null,
 };
 
 // DOM references
@@ -227,6 +232,8 @@ document.addEventListener('visibilitychange', () => {
         attemptAutoReconnect(true);
       }
     }
+    requestOneShotGps({ highAccuracy: true });
+    flushLatestGpsToServer(true);
   }
 });
 
@@ -236,46 +243,113 @@ window.addEventListener('online', () => {
   }
 });
 
-// GPS tracking
-function startGpsTracking() {
-  if (appState.isSimulation || appState.watchId !== null) return;
+// Resilient GPS tracking (starts in lobby, auto-falls back on timeout, retries periodically)
+function onGpsSuccess(pos) {
+  const coord = {
+    latitude: pos.coords.latitude,
+    longitude: pos.coords.longitude,
+    accuracyMeters: Math.max(0, Math.round(pos.coords.accuracy || 10)),
+    timestamp: pos.timestamp || Date.now(),
+  };
+  appState.latestGps = coord;
+  appState.lastGpsFixAt = Date.now();
+  appState.gpsError = null;
+  appState.gpsStatusText = `GPS actief (±${coord.accuracyMeters} m)`;
+  flushLatestGpsToServer(false);
+  if (appState.session?.phase === 'lobby') {
+    renderLobby(appState.session);
+  } else {
+    renderGameHudOnly();
+  }
+}
+
+function flushLatestGpsToServer(force = false) {
+  if (!appState.session || appState.isSimulation || !appState.latestGps) return;
+  if (!appState.ws || appState.ws.readyState !== WebSocket.OPEN) return;
+  const now = Date.now();
+  const me = localPlayer();
+  const needsFirst = Boolean(me && !me.hasLocation);
+  if (!force && !needsFirst && now - appState.lastGpsSentAt < 2000) return;
+  appState.lastGpsSentAt = now;
+  sendMessage({
+    type: 'updateLocation',
+    latitude: appState.latestGps.latitude,
+    longitude: appState.latestGps.longitude,
+    accuracyMeters: appState.latestGps.accuracyMeters,
+  });
+}
+
+function onGpsError(err, allowFallback = false) {
+  if (allowFallback && (err.code === 2 || err.code === 3)) {
+    requestOneShotGps({ highAccuracy: false });
+    return;
+  }
+  const msg = err.code === 1
+    ? 'Locatietoegang geweigerd — sta GPS toe in browserinstellingen'
+    : (err.code === 3 ? 'GPS timeout — loop even naar buiten of probeer opnieuw' : `GPS-fout: ${err.message}`);
+  appState.gpsError = msg;
+  appState.gpsStatusText = `⚠️ ${msg}`;
+  if (appState.session?.phase === 'lobby') {
+    renderLobby(appState.session);
+  } else {
+    renderGameHudOnly();
+  }
+}
+
+function requestOneShotGps({ highAccuracy = true } = {}) {
+  if (appState.isSimulation || !isSecureForGps() || !('geolocation' in navigator)) return;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => onGpsSuccess(pos),
+    (err) => onGpsError(err, highAccuracy),
+    highAccuracy
+      ? { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+      : { enableHighAccuracy: false, maximumAge: 30000, timeout: 12000 },
+  );
+}
+
+function startGpsTracking({ forceRestart = false } = {}) {
+  if (appState.isSimulation) return;
+  if (forceRestart && appState.watchId !== null) {
+    navigator.geolocation.clearWatch(appState.watchId);
+    appState.watchId = null;
+  }
   if (!isSecureForGps()) {
-    appState.gpsStatusText = '⚠️ Echte GPS vereist HTTPS (of localhost)';
+    appState.gpsError = 'Echte GPS vereist HTTPS (of localhost)';
+    appState.gpsStatusText = `⚠️ ${appState.gpsError}`;
     return;
   }
   if (!('geolocation' in navigator)) {
-    appState.gpsStatusText = '⚠️ GPS niet beschikbaar op dit apparaat';
+    appState.gpsError = 'GPS niet beschikbaar op dit apparaat';
+    appState.gpsStatusText = `⚠️ ${appState.gpsError}`;
     return;
   }
-  appState.gpsStatusText = 'GPS signaal zoeken...';
-  appState.watchId = navigator.geolocation.watchPosition(
-    (pos) => {
-      const coord = {
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-        accuracyMeters: Math.max(0, Math.round(pos.coords.accuracy || 10)),
-        timestamp: pos.timestamp || Date.now(),
-      };
-      appState.latestGps = coord;
-      appState.gpsStatusText = `GPS actief (±${coord.accuracyMeters} m)`;
-      if (appState.session && !appState.isSimulation) {
-        sendMessage({
-          type: 'updateLocation',
-          latitude: coord.latitude,
-          longitude: coord.longitude,
-          accuracyMeters: coord.accuracyMeters,
-        });
+
+  if (appState.watchId === null) {
+    appState.gpsStatusText = appState.latestGps
+      ? `GPS actief (±${appState.latestGps.accuracyMeters} m)`
+      : 'GPS signaal zoeken...';
+    appState.watchId = navigator.geolocation.watchPosition(
+      (pos) => onGpsSuccess(pos),
+      (err) => onGpsError(err, true),
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 },
+    );
+    requestOneShotGps({ highAccuracy: true });
+  } else if (forceRestart) {
+    requestOneShotGps({ highAccuracy: true });
+  }
+
+  if (!appState.gpsRefreshTimer) {
+    appState.gpsRefreshTimer = setInterval(() => {
+      if (!appState.session || appState.isSimulation) return;
+      if (Date.now() - appState.lastGpsFixAt > 15000) {
+        requestOneShotGps({ highAccuracy: true });
       }
-      renderGameHudOnly();
-    },
-    (err) => {
-      appState.gpsStatusText = err.code === 1
-        ? '⚠️ Locatietoegang geweigerd in browserinstellingen'
-        : `⚠️ GPS-fout: ${err.message}`;
-      renderGameHudOnly();
-    },
-    { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 },
-  );
+      const me = localPlayer();
+      if (me && !me.hasLocation && appState.latestGps) {
+        flushLatestGpsToServer(true);
+      }
+    }, 15000);
+  }
 }
 
 function stopGpsTracking() {
@@ -283,6 +357,11 @@ function stopGpsTracking() {
     navigator.geolocation.clearWatch(appState.watchId);
     appState.watchId = null;
   }
+  if (appState.gpsRefreshTimer) {
+    clearInterval(appState.gpsRefreshTimer);
+    appState.gpsRefreshTimer = null;
+  }
+  appState.gpsError = null;
   appState.gpsStatusText = '';
 }
 
@@ -503,6 +582,7 @@ function leaveSession(sendLeave = true) {
   appState.hasCenteredGameMap = false;
   appState.renderedCatchKey = null;
   appState.selectedCatchTargetId = null;
+  appState.focusedFugitiveId = null;
   searchCircleLayers = [];
 
   closeModal('modal-catch');
@@ -519,19 +599,27 @@ function handleServerMessage(msg) {
       appState.localPlayerId = msg.playerId;
       if (!appState.isSimulation) {
         saveResumeCredentials(msg.roomCode, msg.playerId);
+        startGpsTracking();
+        flushLatestGpsToServer(true);
       }
       startUiTicker();
       break;
 
     case 'stateSync': {
       const prevPendingId = appState.session?.pendingCatch?.id || null;
-      const prevPingCount = appState.session?.pings?.length || 0;
+      const prevPingedFugitives = new Set((appState.session?.pings || []).map((p) => p.playerId || 'default')).size;
       appState.session = msg.state;
       appState.fugitiveLiveLocation = msg.fugitiveLiveLocation || null;
 
-      if (!appState.isSimulation && (msg.state.phase === 'headStart' || msg.state.phase === 'hunting')) {
+      if (!appState.isSimulation && (msg.state.phase === 'lobby' || msg.state.phase === 'headStart' || msg.state.phase === 'hunting')) {
         startGpsTracking();
-        acquireWakeLock();
+        if (msg.state.phase === 'headStart' || msg.state.phase === 'hunting') {
+          acquireWakeLock();
+        }
+        const me = localPlayer();
+        if (me && !me.hasLocation && appState.latestGps) {
+          flushLatestGpsToServer(true);
+        }
       }
 
       if (msg.state.phase === 'finished') {
@@ -543,7 +631,8 @@ function handleServerMessage(msg) {
 
       renderActiveScreen();
 
-      if (msg.state.pings.length > prevPingCount && prevPingCount === 0 && appState.session.phase === 'hunting') {
+      const nextPingedFugitives = new Set((msg.state.pings || []).map((p) => p.playerId || 'default')).size;
+      if (nextPingedFugitives > prevPingedFugitives && appState.session.phase === 'hunting') {
         centerGameMap();
       }
 
@@ -689,12 +778,23 @@ function renderLobby(s) {
           </div>
           <div class="${isFug ? 'text-orange' : 'text-cyan'}" style="font-size:12px;font-weight:700;">
             ${isFug ? 'Vluchteling' : 'Jager'}
+            ${!appState.isSimulation ? ` · <span class="${p.hasLocation ? 'gps-chip-ok' : 'gps-chip-missing'}">${p.hasLocation ? '📍 GPS' : '⏳ Geen GPS'}</span>` : ''}
           </div>
         </div>
         ${canEdit ? `<button class="pill-btn ${isFug ? 'pill-cyan' : 'pill-orange'}" data-role-player="${escapeHtml(p.id)}" data-next-role="${isFug ? 'hunter' : 'fugitive'}" type="button">${isFug ? 'Maak Jager' : 'Maak Vlucht.'}</button>` : ''}
       </div>
     `;
   }).join('');
+
+  const meInLobby = localPlayer();
+  const lobbyGpsBanner = $('lobby-gps-banner');
+  const showLobbyGpsWarn = !appState.isSimulation && (Boolean(appState.gpsError) || (meInLobby && !meInLobby.hasLocation));
+  lobbyGpsBanner.classList.toggle('hidden', !showLobbyGpsWarn);
+  if (showLobbyGpsWarn) {
+    $('lobby-gps-text').textContent = appState.gpsError
+      ? `⚠️ ${appState.gpsError}`
+      : '⏳ Wachten op jouw GPS-signaal (zet locatie aan voor live pings)';
+  }
 
   playersEl.querySelectorAll('[data-role-player]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -883,8 +983,29 @@ function renderGameHudOnly() {
     fugStrip.innerHTML = `<span class="fugitive-count">${freeCount}/${fugitives.length} vrij</span>`
       + fugitives.map((f) => {
         const col = fugitiveColor(s, f.id);
-        return `<span class="fugitive-pill ${f.isCaught ? 'caught' : ''}"><span class="fugitive-dot" style="background:${col}"></span>${escapeHtml(f.name)}${f.isCaught ? ' ✓' : ''}</span>`;
+        const focused = appState.focusedFugitiveId === f.id ? 'focused' : '';
+        const gpsWarn = !appState.isSimulation && !f.isCaught && !f.hasLocation ? ' ⚠️' : '';
+        return `<button class="fugitive-pill ${f.isCaught ? 'caught' : ''} ${focused}" data-focus-fugitive="${escapeHtml(f.id)}" type="button" title="${escapeHtml(f.name)}"><span class="fugitive-dot" style="background:${col}"></span>${escapeHtml(f.name)}${f.isCaught ? ' ✓' : gpsWarn}</button>`;
       }).join('');
+    fugStrip.querySelectorAll('[data-focus-fugitive]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const fid = btn.dataset.focusFugitive;
+        appState.focusedFugitiveId = fid;
+        const list = (s.pings || []).filter((p) => p.playerId === fid);
+        const last = list[list.length - 1];
+        if (last && gameMap) {
+          gameMap.setView([last.coordinate.latitude, last.coordinate.longitude], 16, { animate: true });
+        } else {
+          const fPlayer = s.players.find((p) => p.id === fid);
+          const reason = fPlayer && !fPlayer.hasLocation
+            ? `${fPlayer.name} stuurt nog geen GPS-signaal.`
+            : `${fPlayer?.name || 'Dit team'} heeft nog geen GPS-ping ontvangen.`;
+          showToast('Nog geen ping', reason, 'warning');
+        }
+        renderGameHudOnly();
+        updateGameMap(s);
+      });
+    });
   } else {
     fugStrip.classList.add('hidden');
   }
@@ -894,6 +1015,16 @@ function renderGameHudOnly() {
   });
 
   $('reconnect-banner').classList.toggle('hidden', appState.isSimulation || appState.connectionStatus !== 'disconnected');
+
+  const gameGpsBanner = $('game-gps-banner');
+  const showGameGpsWarn = !appState.isSimulation && !isCaughtFugitive
+    && (Boolean(appState.gpsError) || (me && !me.hasLocation));
+  gameGpsBanner.classList.toggle('hidden', !showGameGpsWarn);
+  if (showGameGpsWarn) {
+    $('game-gps-text').textContent = appState.gpsError
+      ? `⚠️ ${appState.gpsError}`
+      : '⚠️ Geen GPS-signaal — andere spelers zien jou nog niet!';
+  }
 
   // Eva's random challenge banner during hunting
   const challengeCard = $('challenge-card');
@@ -1065,6 +1196,23 @@ function updateGameMap(s) {
   const multi = fugitives.length > 1;
   const groups = groupPingsByFugitive(pings);
 
+  const latestEntries = [...groups.entries()].map(([key, list]) => ({
+    key,
+    latest: list[list.length - 1],
+  })).filter((e) => e.latest);
+
+  const overlapOffsets = new Map();
+  for (let i = 0; i < latestEntries.length; i += 1) {
+    for (let j = i + 1; j < latestEntries.length; j += 1) {
+      const a = latestEntries[i];
+      const b = latestEntries[j];
+      if (geoDistanceMeters(a.latest.coordinate, b.latest.coordinate) < 15) {
+        overlapOffsets.set(a.latest.id, (overlapOffsets.get(a.latest.id) || 0) - 20);
+        overlapOffsets.set(b.latest.id, (overlapOffsets.get(b.latest.id) || 0) + 20);
+      }
+    }
+  }
+
   for (const [key, list] of groups.entries()) {
     const color = key === 'default' ? '#FF5A1F' : fugitiveColor(s, key);
     if (list.length >= 2) {
@@ -1094,9 +1242,10 @@ function updateGameMap(s) {
       const isLatest = latest && ping.id === latest.id;
       const size = isLatest ? 30 : 24;
       const markerStyle = isLatest
-        ? `width:${size}px;height:${size}px;background:${color};box-shadow:0 0 14px ${color};`
+        ? `width:${size}px;height:${size}px;background:${color};box-shadow:0 0 14px ${color};--ping-color:${color};`
         : `width:${size}px;height:${size}px;border-color:${color};`;
       const showLabel = isLatest && multi && ping.playerName;
+      const dx = overlapOffsets.get(ping.id) || 0;
       const html = showLabel
         ? `<div class="jacht-ping-wrap"><div class="jacht-ping-marker ${isLatest ? 'latest' : ''}" style="${markerStyle}">${ping.index}</div><span class="jacht-marker-label" style="border:1px solid ${color};">${escapeHtml(ping.playerName)}</span></div>`
         : `<div class="jacht-ping-marker ${isLatest ? 'latest' : ''}" style="${markerStyle}">${ping.index}</div>`;
@@ -1104,9 +1253,10 @@ function updateGameMap(s) {
         className: '',
         html,
         iconSize: showLabel ? [72, 48] : [size, size],
-        iconAnchor: showLabel ? [36, size / 2] : [size / 2, size / 2],
+        iconAnchor: showLabel ? [36 - dx, size / 2] : [(size / 2) - dx, size / 2],
       });
-      window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon }).addTo(gameMapLayers);
+      const zIndexOffset = appState.focusedFugitiveId && key === appState.focusedFugitiveId ? 500 : (isLatest ? 200 : 0);
+      window.L.marker([ping.coordinate.latitude, ping.coordinate.longitude], { icon, zIndexOffset }).addTo(gameMapLayers);
     }
   }
 
@@ -1142,9 +1292,25 @@ function updateGameMap(s) {
 function centerGameMap() {
   const s = appState.session;
   if (!s || !gameMap) return;
-  const target = (localRole() === 'fugitive' && appState.fugitiveLiveLocation)
-    || s.pings[s.pings.length - 1]?.coordinate
-    || viewerCoordinate();
+  if (localRole() === 'fugitive' && appState.fugitiveLiveLocation) {
+    gameMap.setView([appState.fugitiveLiveLocation.latitude, appState.fugitiveLiveLocation.longitude], 15, { animate: true });
+    return;
+  }
+  const uncaughtIds = new Set(s.players.filter((p) => p.role === 'fugitive' && !p.isCaught).map((p) => p.id));
+  const coords = [];
+  for (const [key, list] of groupPingsByFugitive(s.pings).entries()) {
+    if (uncaughtIds.size > 0 && key !== 'default' && !uncaughtIds.has(key)) continue;
+    const last = list[list.length - 1];
+    if (last) coords.push([last.coordinate.latitude, last.coordinate.longitude]);
+  }
+  if (coords.length >= 2) {
+    const bounds = window.L.latLngBounds(coords);
+    gameMap.fitBounds(bounds, { padding: [55, 55], maxZoom: 15, animate: true });
+    return;
+  }
+  const target = coords[0]
+    ? { latitude: coords[0][0], longitude: coords[0][1] }
+    : (s.pings[s.pings.length - 1]?.coordinate || viewerCoordinate());
   if (target) {
     gameMap.setView([target.latitude, target.longitude], 15, { animate: true });
   }
@@ -1667,6 +1833,15 @@ function bindEvents() {
       { preserveSession: Boolean(appState.session) },
     );
   });
+
+  const retryGpsHandler = () => {
+    appState.gpsError = null;
+    startGpsTracking({ forceRestart: true });
+    requestOneShotGps({ highAccuracy: true });
+    showToast('GPS vernieuwen...', 'Zoeken naar jouw actuele locatie.', 'info');
+  };
+  $('btn-lobby-gps-retry').addEventListener('click', retryGpsHandler);
+  $('btn-game-gps-retry').addEventListener('click', retryGpsHandler);
 
   $('pending-catch-banner').addEventListener('click', openCatchModal);
   $('btn-open-pings').addEventListener('click', openPingsModal);

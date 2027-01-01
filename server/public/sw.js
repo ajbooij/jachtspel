@@ -1,10 +1,10 @@
-const CACHE_NAME = 'jachtseizoen-v9';
+const CACHE_NAME = 'jachtseizoen-v10';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/styles.css?v=9',
-  '/app.js?v=9',
-  '/sim.js?v=9',
+  '/styles.css?v=10',
+  '/app.js?v=10',
+  '/sim.js?v=10',
   '/manifest.webmanifest',
   '/icon.svg',
   '/icon-192.png',

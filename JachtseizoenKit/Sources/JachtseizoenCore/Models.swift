@@ -249,10 +249,11 @@ public struct Player: Codable, Sendable, Equatable, Identifiable {
     public var isHost: Bool
     public var isConnected: Bool
     public var isCaught: Bool
+    public var hasLocation: Bool
     public var lastLocation: Coordinate?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, role, isHost, isConnected, isCaught, lastLocation
+        case id, name, role, isHost, isConnected, isCaught, hasLocation, lastLocation
     }
 
     public init(
@@ -262,6 +263,7 @@ public struct Player: Codable, Sendable, Equatable, Identifiable {
         isHost: Bool = false,
         isConnected: Bool = true,
         isCaught: Bool = false,
+        hasLocation: Bool = false,
         lastLocation: Coordinate? = nil
     ) {
         self.id = id
@@ -270,6 +272,7 @@ public struct Player: Codable, Sendable, Equatable, Identifiable {
         self.isHost = isHost
         self.isConnected = isConnected
         self.isCaught = isCaught
+        self.hasLocation = hasLocation || lastLocation != nil
         self.lastLocation = lastLocation
     }
 
@@ -281,7 +284,9 @@ public struct Player: Codable, Sendable, Equatable, Identifiable {
         self.isHost = try c.decode(Bool.self, forKey: .isHost)
         self.isConnected = try c.decode(Bool.self, forKey: .isConnected)
         self.isCaught = try c.decodeIfPresent(Bool.self, forKey: .isCaught) ?? false
-        self.lastLocation = try c.decodeIfPresent(Coordinate.self, forKey: .lastLocation)
+        let decodedLoc = try c.decodeIfPresent(Coordinate.self, forKey: .lastLocation)
+        self.lastLocation = decodedLoc
+        self.hasLocation = try c.decodeIfPresent(Bool.self, forKey: .hasLocation) ?? (decodedLoc != nil)
     }
 }
 

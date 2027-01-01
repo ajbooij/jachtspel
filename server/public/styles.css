@@ -1104,18 +1104,50 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 700;
   background: var(--surface-elevated);
   border: 1px solid var(--stroke);
   color: #fff;
+  cursor: pointer;
+}
+
+.fugitive-pill.focused {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.75);
 }
 
 .fugitive-pill.caught {
   opacity: 0.5;
   text-decoration: line-through;
+}
+
+.gps-alert-banner {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 13px;
+  background: rgba(58, 38, 8, 0.94);
+  border: 1px solid rgba(255, 214, 10, 0.55);
+  color: #FFE46B;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gps-chip-ok {
+  color: var(--green);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.gps-chip-missing {
+  color: var(--amber);
+  font-size: 10.5px;
+  font-weight: 800;
 }
 
 .fugitive-dot {
@@ -1177,7 +1209,8 @@ html, body {
   position: absolute;
   inset: -10px;
   border-radius: 50%;
-  background: rgba(255, 90, 31, 0.35);
+  background: var(--ping-color, #FF5A1F);
+  opacity: 0.35;
   animation: radar-pulse 1.6s ease-out infinite;
   z-index: -1;
 }

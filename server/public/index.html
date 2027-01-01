@@ -13,7 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="/styles.css?v=9">
+  <link rel="stylesheet" href="/styles.css?v=10">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -151,6 +151,10 @@
             </div>
           </div>
           <div id="lobby-players-list" class="players-list"></div>
+          <div id="lobby-gps-banner" class="gps-alert-banner hidden">
+            <span id="lobby-gps-text">⚠️ GPS nog niet actief — zet locatie aan</span>
+            <button id="btn-lobby-gps-retry" class="pill-btn pill-amber" type="button">📍 GPS opnieuw proberen</button>
+          </div>
         </section>
 
         <section class="card">
@@ -243,6 +247,11 @@
           <div id="reconnect-banner" class="reconnect-banner hidden">
             <span>⚠️ Verbinding verbroken</span>
             <button id="btn-reconnect" class="pill-btn pill-amber" type="button">Opnieuw verbinden</button>
+          </div>
+
+          <div id="game-gps-banner" class="gps-alert-banner hidden">
+            <span id="game-gps-text">⚠️ Geen GPS-signaal — andere spelers zien jou niet!</span>
+            <button id="btn-game-gps-retry" class="pill-btn pill-amber" type="button">📍 GPS opnieuw</button>
           </div>
 
           <div id="challenge-card" class="challenge-card hidden">
@@ -370,6 +379,6 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/app.js?v=9"></script>
+  <script type="module" src="/app.js?v=10"></script>
 </body>
 </html>

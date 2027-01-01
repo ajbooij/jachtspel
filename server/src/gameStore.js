@@ -189,6 +189,7 @@ export class GameStore {
         isHost: player.isHost,
         isConnected: player.isConnected,
         isCaught: Boolean(player.isCaught),
+        hasLocation: Boolean(player.lastLocation),
         lastLocation,
       };
     });
@@ -300,6 +301,10 @@ export class GameStore {
     const activeFugitives = room.players.filter((p) => p.role === 'fugitive' && !p.isCaught);
     const emitted = [];
     for (const fugitive of activeFugitives) {
+      if (!fugitive.lastLocation) {
+        appendEvent(room, 'system', `⚠️ Geen GPS-signaal van ${fugitive.name} bij deze pingronde.`, nowMs);
+        continue;
+      }
       const ping = this.emitPingForFugitive(room, fugitive, nowMs, isManual, false);
       if (ping) emitted.push(ping);
     }
@@ -695,6 +700,7 @@ export class GameStore {
     }
 
     const accuracy = Number.isFinite(Number(msg.accuracyMeters)) ? Number(msg.accuracyMeters) : 10;
+    const hadLocation = Boolean(player.lastLocation);
     room.lastActivityAt = nowMs;
     player.lastLocation = {
       latitude: lat,
@@ -717,6 +723,12 @@ export class GameStore {
           this.broadcastState(room);
           return;
         }
+      }
+
+      // First GPS lock in lobby/headStart: broadcast privacy-safe hasLocation flip (lastLocation stays null!)
+      if (!hadLocation) {
+        this.broadcastState(room);
+        return;
       }
 
       // STRICT PRIVACY: Never broadcast fugitive live coordinates to hunters!
@@ -1067,10 +1079,14 @@ export class GameStore {
     this.broadcastState(room);
   }
 
-  handleDisconnect(session) {
+  handleDisconnect(session, conn = null) {
     if (!session.roomCode || !session.playerId) return;
     const room = this.rooms.get(session.roomCode);
     if (!room) return;
+
+    // Ignore stale-socket close/error events when the player has already reconnected on a newer socket
+    const currentConn = room.connections.get(session.playerId);
+    if (conn && currentConn && currentConn !== conn) return;
 
     const player = room.players.find((p) => p.id === session.playerId);
     if (!player) return;
