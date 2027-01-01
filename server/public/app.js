@@ -7,7 +7,7 @@ import {
   formatDuration,
   getRuleSections,
   LocalSimulatedClient,
-} from '/sim.js?v=14';
+} from '/sim.js?v=15';
 
 const FUGITIVE_COLORS = ['#FF5A1F', '#BF5AF2', '#FFD60A', '#30D158', '#FF2D55', '#64D2FF'];
 
@@ -41,7 +41,7 @@ const STORAGE_KEYS = {
 };
 
 const appState = {
-  playerName: localStorage.getItem(STORAGE_KEYS.playerName) || 'Speler',
+  playerName: localStorage.getItem(STORAGE_KEYS.playerName) || '',
   lastRoomCode: localStorage.getItem(STORAGE_KEYS.lastRoomCode) || null,
   lastPlayerId: localStorage.getItem(STORAGE_KEYS.lastPlayerId) || null,
   localPlayerId: null,
@@ -695,7 +695,7 @@ function startUiTicker() {
 
 function checkPrePingWarning() {
   const s = appState.session;
-  if (!s || localRole() !== 'fugitive' || s.phase !== 'hunting') return;
+  if (!s || localRole() !== 'fugitive' || localPlayer()?.isCaught || s.phase !== 'hunting') return;
   if (s.settings.pingIntervalSeconds < 60 || !s.nextPingAt) return;
   const remainingSec = (s.nextPingAt - nowMs()) / 1000;
   if (remainingSec > 0 && remainingSec <= 30 && appState.warnedNextPingAt !== s.nextPingAt) {
@@ -1499,10 +1499,11 @@ function openRulesModal() {
   const sections = getRuleSections(settings);
   $('rules-content').innerHTML = `
     <div class="card card-orange">
-      <div style="display:flex;justify-content:space-around;text-align:center;">
+      <div style="display:flex;justify-content:space-around;text-align:center;gap:6px;">
         <div><span class="micro-label">SPEELTIJD</span><strong class="mono text-orange">${formatDuration(settings.gameDurationSeconds)}</strong></div>
         <div><span class="micro-label">VOORSPRONG</span><strong class="mono text-orange">${formatDuration(settings.headStartSeconds)}</strong></div>
         <div><span class="micro-label">PING</span><strong class="mono text-orange">${formatDuration(settings.pingIntervalSeconds)}</strong></div>
+        <div><span class="micro-label">VANGST</span><strong class="mono text-orange">${settings.catchRadiusMeters === 0 ? 'Tikken' : `${settings.catchRadiusMeters} m`}</strong></div>
       </div>
     </div>
     ${sections.map((sec) => `
@@ -1707,6 +1708,12 @@ function bindEvents() {
   codeInput.addEventListener('input', () => {
     codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
     updateHomeControls();
+  });
+  codeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && codeInput.value.trim().length >= 4) {
+      e.preventDefault();
+      $('btn-join-room').click();
+    }
   });
 
   $('btn-create-room').addEventListener('click', () => {

@@ -519,6 +519,7 @@ public final class AppViewModel {
     private func checkFugitivePrePingWarning() {
         guard let session,
               localRole == .fugitive,
+              localPlayer?.isCaught != true,
               session.phase == .hunting,
               session.settings.pingIntervalSeconds >= 60,
               let nextPingAt = session.nextPingAt else {

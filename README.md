@@ -36,10 +36,13 @@ Telefoons staan live GPS alleen toe via `https://` (of `localhost`). Je hebt twe
 - **Android (Chrome):** open de link → tik op menu **⋮** → **Toevoegen aan startscherm** / **App installeren**.
 
 **Functies in de Web App:**
+- Eenvoudig startscherm met één blokje: naam invullen, nieuw spel maken of spelcode invoeren (`Enter` werkt ook)
 - Live multiplayer met 6-teken spelcode + **Deel link** (`?join=CODE`)
-- Ingebouwde **simulatiemodus** (Utrecht Centrum met AI-spelers en snelheden `1× / 5× / 10× / 30×`)
-- Live GPS + Screen Wake Lock + trillen/geluid bij nieuwe pings en vangstmeldingen
-- Donkere Leaflet-kaart (met automatische offline Canvas-fallback)
+- **Meerdere losse vluchtelingen/teams** met eigen kleur, route, zoekcirkel en klikbare team-pills (`X/Y vrij`)
+- Vangstoptie **✋ Tikken** (fysiek aantikken) naast vaste vangststralen (`10 m` – `250 m`)
+- **Eva's regels** preset (`2u`, `2m` voorsprong, `5m` ping + random dierenopdrachten)
+- Live GPS (start al in de lobby met **📍 GPS** / **⏳ Geen GPS** status) + Screen Wake Lock + trillen/geluid
+- Donkere OpenStreetMap/Leaflet-kaart (met automatische offline Canvas-fallback)
 - Sessie hervatten na herladen van de pagina
 
 ---

@@ -1,7 +1,7 @@
 {
   "name": "Jachtseizoen",
   "short_name": "Jachtseizoen",
-  "description": "Speel Jachtseizoen (StukTV-stijl) op iPhone en Android met live GPS-pings en directe simulatiemodus.",
+  "description": "Speel Jachtseizoen (StukTV-stijl) op iPhone en Android met live GPS-pings, meerdere vluchteling-teams, Tikken en Eva's regels.",
   "lang": "nl",
   "start_url": "/",
   "scope": "/",
