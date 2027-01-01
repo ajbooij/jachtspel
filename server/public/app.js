@@ -7,7 +7,7 @@ import {
   formatDuration,
   getRuleSections,
   LocalSimulatedClient,
-} from '/sim.js?v=11';
+} from '/sim.js?v=12';
 
 const FUGITIVE_COLORS = ['#FF5A1F', '#BF5AF2', '#FFD60A', '#30D158', '#FF2D55', '#64D2FF'];
 
@@ -1748,21 +1748,6 @@ function bindEvents() {
     updateHomeControls();
   });
 
-  document.querySelectorAll('[data-sim-role]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.simRole = btn.dataset.simRole;
-      document.querySelectorAll('[data-sim-role]').forEach((b) => b.classList.toggle('active', b === btn));
-    });
-  });
-
-  document.querySelectorAll('[data-sim-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.simPreset = btn.dataset.simPreset;
-      document.querySelectorAll('[data-sim-preset]').forEach((b) => b.classList.toggle('active', b === btn));
-    });
-  });
-
-  $('btn-start-sim').addEventListener('click', startSimulation);
   $('btn-home-rules').addEventListener('click', openRulesModal);
   $('btn-lobby-rules').addEventListener('click', openRulesModal);
   $('btn-open-rules').addEventListener('click', openRulesModal);
@@ -1877,7 +1862,7 @@ function bindEvents() {
     else sendMessage({ type: 'triggerManualPing' });
   });
 
-  $('btn-replay-sim').addEventListener('click', startSimulation);
+  $('btn-replay-sim')?.addEventListener('click', startSimulation);
   $('btn-go-home').addEventListener('click', () => leaveSession(true));
 
   $('toast-banner').addEventListener('click', () => $('toast-banner').classList.add('hidden'));

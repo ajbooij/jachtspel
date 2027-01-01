@@ -13,7 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="/styles.css?v=11">
+  <link rel="stylesheet" href="/styles.css?v=12">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -75,32 +75,6 @@
             <input id="input-room-code" class="text-input code-input" type="text" maxlength="6" placeholder="SPELCODE" autocomplete="off" autocapitalize="characters">
             <button id="btn-join-room" class="btn btn-secondary" type="button" disabled>Deelnemen</button>
           </div>
-        </section>
-
-        <!-- Simulation Mode -->
-        <section class="card card-orange">
-          <div class="card-head">
-            <div>
-              <h2>Direct testen (Simulatie) <span class="badge badge-orange">OFFLINE</span></h2>
-              <p class="muted">Speel solo in Utrecht Centrum met AI-spelers</p>
-            </div>
-          </div>
-
-          <div class="segmented" role="group" aria-label="Speel als">
-            <button class="seg-btn active" type="button" data-sim-role="hunter">Jager</button>
-            <button class="seg-btn" type="button" data-sim-role="fugitive">Vluchteling</button>
-          </div>
-
-          <div class="preset-mini-row">
-            <button class="mini-pill active" type="button" data-sim-preset="demoSneltest">Demo</button>
-            <button class="mini-pill" type="button" data-sim-preset="evasRegels">Eva's</button>
-            <button class="mini-pill" type="button" data-sim-preset="snelPotje">1 uur</button>
-            <button class="mini-pill" type="button" data-sim-preset="stukTVKlassiek">4 uur</button>
-          </div>
-
-          <button id="btn-start-sim" class="btn btn-orange" type="button">
-            ▶ Simulatiemodus starten
-          </button>
         </section>
 
         <!-- Rules button -->
@@ -379,6 +353,6 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/app.js?v=11"></script>
+  <script type="module" src="/app.js?v=12"></script>
 </body>
 </html>

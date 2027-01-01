@@ -4,8 +4,6 @@ import JachtseizoenCore
 public struct HomeView: View {
     @Bindable var viewModel: AppViewModel
     @State private var roomCodeInput = ""
-    @State private var selectedSimRole: PlayerRole = .hunter
-    @State private var selectedSimPreset: GamePreset = .demoSneltest
     @State private var showServerSettings = false
 
     public init(viewModel: AppViewModel) {
@@ -42,8 +40,6 @@ public struct HomeView: View {
                             )
                     }
                 }
-
-                simulationCard
 
                 multiplayerCard
 
@@ -140,71 +136,6 @@ public struct HomeView: View {
                         .padding(6)
                 }
                 .buttonStyle(.plain)
-            }
-        }
-    }
-
-    private var simulationCard: some View {
-        TacticalCard(borderColor: JachtTheme.fugitiveOrange.opacity(0.35)) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text("Direct testen (Simulatie)")
-                                .font(.system(.headline, design: .rounded).weight(.bold))
-                                .foregroundStyle(.white)
-                            RoleBadge(text: "OFFLINE", color: JachtTheme.fugitiveOrange)
-                        }
-                        Text("Speel solo in Utrecht Centrum met AI-spelers")
-                            .font(.caption)
-                            .foregroundStyle(JachtTheme.textSecondary)
-                    }
-                    Spacer()
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Speel als")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(JachtTheme.textMuted)
-                    Picker("Rol", selection: $selectedSimRole) {
-                        Text("Jager").tag(PlayerRole.hunter)
-                        Text("Vluchteling").tag(PlayerRole.fugitive)
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                HStack(spacing: 8) {
-                    ForEach([GamePreset.demoSneltest, .evasRegels, .snelPotje, .stukTVKlassiek]) { preset in
-                        Button {
-                            selectedSimPreset = preset
-                        } label: {
-                            Text(
-                                preset == .demoSneltest ? "Demo"
-                                : (preset == .evasRegels ? "Eva's" : (preset == .snelPotje ? "1 uur" : "4 uur"))
-                            )
-                                .font(.caption.weight(.bold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(selectedSimPreset == preset ? JachtTheme.fugitiveOrange.opacity(0.24) : JachtTheme.surfaceElevated)
-                                .foregroundStyle(selectedSimPreset == preset ? JachtTheme.fugitiveOrange : JachtTheme.textSecondary)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(selectedSimPreset == preset ? JachtTheme.fugitiveOrange : JachtTheme.stroke, lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Button {
-                    Task {
-                        await viewModel.startSimulation(asRole: selectedSimRole, preset: selectedSimPreset)
-                    }
-                } label: {
-                    Label("Simulatiemodus starten", systemImage: "play.fill")
-                }
-                .buttonStyle(JachtPrimaryButtonStyle(color: JachtTheme.fugitiveOrange))
             }
         }
     }
