@@ -125,7 +125,6 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 headStartSeconds: 1200,
                 pingIntervalSeconds: 600,
                 catchRadiusMeters: 50,
-                maxVehicleMinutes: 20,
                 showHuntersToFugitive: false,
                 randomChallengesEnabled: false,
                 preset: .stukTVKlassiek
@@ -136,7 +135,6 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 headStartSeconds: 900,
                 pingIntervalSeconds: 420,
                 catchRadiusMeters: 50,
-                maxVehicleMinutes: 20,
                 showHuntersToFugitive: false,
                 randomChallengesEnabled: false,
                 preset: .kortAvondspel
@@ -147,7 +145,6 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 headStartSeconds: 600,
                 pingIntervalSeconds: 300,
                 catchRadiusMeters: 50,
-                maxVehicleMinutes: 15,
                 showHuntersToFugitive: false,
                 randomChallengesEnabled: false,
                 preset: .snelPotje
@@ -158,7 +155,6 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 headStartSeconds: 120,
                 pingIntervalSeconds: 300,
                 catchRadiusMeters: 50,
-                maxVehicleMinutes: 20,
                 showHuntersToFugitive: false,
                 randomChallengesEnabled: true,
                 preset: .evasRegels
@@ -169,7 +165,6 @@ public enum GamePreset: String, Codable, Sendable, CaseIterable, Identifiable {
                 headStartSeconds: 30,
                 pingIntervalSeconds: 20,
                 catchRadiusMeters: 60,
-                maxVehicleMinutes: 20,
                 showHuntersToFugitive: false,
                 randomChallengesEnabled: false,
                 preset: .demoSneltest
@@ -183,7 +178,6 @@ public struct GameSettings: Codable, Sendable, Equatable {
     public var headStartSeconds: Int
     public var pingIntervalSeconds: Int
     public var catchRadiusMeters: Int
-    public var maxVehicleMinutes: Int
     public var showHuntersToFugitive: Bool
     public var randomChallengesEnabled: Bool
     public var preset: GamePreset?
@@ -193,7 +187,6 @@ public struct GameSettings: Codable, Sendable, Equatable {
         case headStartSeconds
         case pingIntervalSeconds
         case catchRadiusMeters
-        case maxVehicleMinutes
         case showHuntersToFugitive
         case randomChallengesEnabled
         case preset
@@ -204,7 +197,6 @@ public struct GameSettings: Codable, Sendable, Equatable {
         headStartSeconds: Int = 1200,
         pingIntervalSeconds: Int = 600,
         catchRadiusMeters: Int = 50,
-        maxVehicleMinutes: Int = 20,
         showHuntersToFugitive: Bool = false,
         randomChallengesEnabled: Bool = false,
         preset: GamePreset? = .stukTVKlassiek
@@ -213,7 +205,6 @@ public struct GameSettings: Codable, Sendable, Equatable {
         self.headStartSeconds = headStartSeconds
         self.pingIntervalSeconds = pingIntervalSeconds
         self.catchRadiusMeters = catchRadiusMeters
-        self.maxVehicleMinutes = maxVehicleMinutes
         self.showHuntersToFugitive = showHuntersToFugitive
         self.randomChallengesEnabled = randomChallengesEnabled
         self.preset = preset
@@ -225,7 +216,6 @@ public struct GameSettings: Codable, Sendable, Equatable {
         self.headStartSeconds = try container.decode(Int.self, forKey: .headStartSeconds)
         self.pingIntervalSeconds = try container.decode(Int.self, forKey: .pingIntervalSeconds)
         self.catchRadiusMeters = try container.decode(Int.self, forKey: .catchRadiusMeters)
-        self.maxVehicleMinutes = try container.decode(Int.self, forKey: .maxVehicleMinutes)
         self.showHuntersToFugitive = try container.decode(Bool.self, forKey: .showHuntersToFugitive)
         self.randomChallengesEnabled = try container.decodeIfPresent(Bool.self, forKey: .randomChallengesEnabled) ?? false
         self.preset = try container.decodeIfPresent(GamePreset.self, forKey: .preset)

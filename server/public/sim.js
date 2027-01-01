@@ -39,7 +39,6 @@ export const PRESETS = [
       headStartSeconds: 1200,
       pingIntervalSeconds: 600,
       catchRadiusMeters: 50,
-      maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
       randomChallengesEnabled: false,
       preset: 'stukTVKlassiek',
@@ -54,7 +53,6 @@ export const PRESETS = [
       headStartSeconds: 900,
       pingIntervalSeconds: 420,
       catchRadiusMeters: 50,
-      maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
       randomChallengesEnabled: false,
       preset: 'kortAvondspel',
@@ -69,7 +67,6 @@ export const PRESETS = [
       headStartSeconds: 600,
       pingIntervalSeconds: 300,
       catchRadiusMeters: 50,
-      maxVehicleMinutes: 15,
       showHuntersToFugitive: false,
       randomChallengesEnabled: false,
       preset: 'snelPotje',
@@ -84,7 +81,6 @@ export const PRESETS = [
       headStartSeconds: 120,
       pingIntervalSeconds: 300,
       catchRadiusMeters: 50,
-      maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
       randomChallengesEnabled: true,
       preset: 'evasRegels',
@@ -99,7 +95,6 @@ export const PRESETS = [
       headStartSeconds: 30,
       pingIntervalSeconds: 20,
       catchRadiusMeters: 60,
-      maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
       randomChallengesEnabled: false,
       preset: 'demoSneltest',
@@ -233,16 +228,7 @@ export function getRuleSections(settings) {
       ],
     },
     {
-      title: '4. Vervoermiddelen',
-      summary: `De vluchteling mag maximaal ${settings.maxVehicleMinutes} minuten achter elkaar hetzelfde voertuig gebruiken.`,
-      bullets: [
-        "Geen vooraf klaargezette eigen auto's of handlangers.",
-        'Liften, fietsen en OV zijn toegestaan binnen de tijdslimiet.',
-        'Wissel na afloop van voertuigtype.',
-      ],
-    },
-    {
-      title: '5. Vangst & Verificatie',
+      title: '4. Vangst & Verificatie',
       summary: settings.catchRadiusMeters === 0
         ? 'Een vangst telt alleen wanneer een jager de vluchteling fysiek aantikt.'
         : `Een vangst telt wanneer een jager de vluchteling aantikt of binnen ${settings.catchRadiusMeters} m staat.`,
@@ -253,7 +239,7 @@ export function getRuleSections(settings) {
       ],
     },
     {
-      title: '6. Veiligheid & Fair Play',
+      title: '5. Veiligheid & Fair Play',
       summary: 'Jachtseizoen speel je met gezond verstand en respect voor anderen.',
       bullets: [
         'Houd je altijd aan de verkeersregels — niet op je telefoon kijken tijdens het rijden.',
@@ -265,7 +251,7 @@ export function getRuleSections(settings) {
 
   if (settings.randomChallengesEnabled) {
     sections.push({
-      title: "7. Eva's random opdrachten 🐔",
+      title: "6. Eva's random opdrachten 🐔",
       summary: 'Bij elke GPS-ping krijgen jullie een keiharde random dierenopdracht!',
       bullets: [
         'Voorbeelden: doe een haan, duif, hond of kat na — allemaal HEEL HARD!',

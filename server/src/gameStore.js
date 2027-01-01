@@ -9,7 +9,6 @@ export const DEFAULT_SETTINGS = {
   headStartSeconds: 1200, // 20 min
   pingIntervalSeconds: 600, // 10 min
   catchRadiusMeters: 50,
-  maxVehicleMinutes: 20,
   showHuntersToFugitive: false,
   randomChallengesEnabled: false,
   preset: 'stukTVKlassiek',
@@ -97,7 +96,6 @@ function sanitizeSettings(input = {}, fallback = DEFAULT_SETTINGS, allowClearPre
     headStartSeconds: clampInt(input.headStartSeconds, 0, 7200, fallback.headStartSeconds),
     pingIntervalSeconds: clampInt(input.pingIntervalSeconds, 1, 3600, fallback.pingIntervalSeconds),
     catchRadiusMeters: clampInt(input.catchRadiusMeters, 0, 500, fallback.catchRadiusMeters),
-    maxVehicleMinutes: clampInt(input.maxVehicleMinutes, 1, 120, fallback.maxVehicleMinutes),
     showHuntersToFugitive: typeof input.showHuntersToFugitive === 'boolean'
       ? input.showHuntersToFugitive
       : fallback.showHuntersToFugitive,

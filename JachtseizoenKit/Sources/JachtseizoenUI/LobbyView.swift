@@ -345,25 +345,6 @@ public struct LobbyView: View {
                     }
                 }
 
-                settingRow(
-                    title: "Max. voertuigtijd",
-                    value: "\(settings.maxVehicleMinutes) min",
-                    icon: "car.fill",
-                    canEdit: isHost,
-                    onMinus: {
-                        var copy = settings
-                        copy.preset = nil
-                        copy.maxVehicleMinutes = max(5, copy.maxVehicleMinutes - 5)
-                        viewModel.updateSettings(copy)
-                    },
-                    onPlus: {
-                        var copy = settings
-                        copy.preset = nil
-                        copy.maxVehicleMinutes = min(60, copy.maxVehicleMinutes + 5)
-                        viewModel.updateSettings(copy)
-                    }
-                )
-
                 Toggle(isOn: Binding(
                     get: { settings.showHuntersToFugitive },
                     set: { newValue in

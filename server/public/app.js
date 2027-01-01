@@ -7,7 +7,7 @@ import {
   formatDuration,
   getRuleSections,
   LocalSimulatedClient,
-} from '/sim.js?v=13';
+} from '/sim.js?v=14';
 
 const FUGITIVE_COLORS = ['#FF5A1F', '#BF5AF2', '#FFD60A', '#30D158', '#FF2D55', '#64D2FF'];
 
@@ -861,12 +861,6 @@ function renderLobby(s) {
         { value: 100, label: '100 m' },
       ],
       applyQuick: (val) => ({ ...s.settings, preset: null, catchRadiusMeters: val }),
-    },
-    {
-      label: 'Max. voertuigtijd',
-      value: `${s.settings.maxVehicleMinutes} min`,
-      minus: () => ({ ...s.settings, preset: null, maxVehicleMinutes: Math.max(5, s.settings.maxVehicleMinutes - 5) }),
-      plus: () => ({ ...s.settings, preset: null, maxVehicleMinutes: Math.min(60, s.settings.maxVehicleMinutes + 5) }),
     },
   ];
 

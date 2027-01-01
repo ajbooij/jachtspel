@@ -42,7 +42,6 @@ struct ProtocolCodableTests {
               "headStartSeconds": 1200,
               "pingIntervalSeconds": 600,
               "catchRadiusMeters": 50,
-              "maxVehicleMinutes": 20,
               "showHuntersToFugitive": false,
               "preset": "stukTVKlassiek"
             },
@@ -158,7 +157,6 @@ struct ProtocolCodableTests {
             headStartSeconds: 180,
             pingIntervalSeconds: 90,
             catchRadiusMeters: 40,
-            maxVehicleMinutes: 15,
             showHuntersToFugitive: true,
             preset: nil
         )
@@ -178,7 +176,6 @@ struct ProtocolCodableTests {
               "headStartSeconds": 180,
               "pingIntervalSeconds": 90,
               "catchRadiusMeters": 40,
-              "maxVehicleMinutes": 15,
               "showHuntersToFugitive": true,
               "preset": null
             },

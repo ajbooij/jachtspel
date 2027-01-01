@@ -74,7 +74,6 @@ async function setupRoom(port, settings = {}) {
       headStartSeconds: 2,
       pingIntervalSeconds: 2,
       catchRadiusMeters: 50,
-      maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
       preset: 'demoSneltest',
       ...settings,
@@ -396,7 +395,6 @@ test('Customizing settings clears preset to null and rejects unknown preset valu
         headStartSeconds: 180,
         pingIntervalSeconds: 90,
         catchRadiusMeters: 40,
-        maxVehicleMinutes: 15,
         showHuntersToFugitive: true,
         preset: 'nietBestaand',
       },
@@ -414,7 +412,6 @@ test('Customizing settings clears preset to null and rejects unknown preset valu
         headStartSeconds: 180,
         pingIntervalSeconds: 90,
         catchRadiusMeters: 40,
-        maxVehicleMinutes: 15,
         showHuntersToFugitive: false,
       },
     });
@@ -490,7 +487,7 @@ test('Serves PWA index and static assets with expected Content-Type headers', as
     const homeHtml = await (await fetch(`${base}/`)).text();
     assert.ok(!homeHtml.includes('Direct testen (Simulatie)'), 'Simulation card should be removed from home screen');
 
-    for (const noCachePath of ['/app.js', '/styles.css', '/sim.js', '/app.js?v=13']) {
+    for (const noCachePath of ['/app.js', '/styles.css', '/sim.js', '/app.js?v=14']) {
       const res = await fetch(`${base}${noCachePath}`);
       assert.equal(res.status, 200, `Expected 200 for ${noCachePath}`);
       assert.equal(res.headers.get('cache-control'), 'no-cache', `Expected no-cache for ${noCachePath}`);
@@ -549,7 +546,6 @@ test("Eva's regels preset issues random challenge on ping and supports trigger/c
       headStartSeconds: 0,
       pingIntervalSeconds: 300,
       catchRadiusMeters: 50,
-      maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
       randomChallengesEnabled: true,
       preset: 'evasRegels',

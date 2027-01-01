@@ -62,20 +62,9 @@ public enum RulesCatalog {
                 ]
             ),
             RuleSection(
-                id: "vervoer",
-                systemImage: "car.fill",
-                title: "4. Vervoermiddelen",
-                summary: "De vluchteling mag maximaal \(settings.maxVehicleMinutes) minuten achter elkaar hetzelfde voertuig gebruiken.",
-                bullets: [
-                    "Geen vooraf klaargezette eigen auto's of handlangers.",
-                    "Liften, fietsen en openbaar vervoer zijn toegestaan (binnen de tijdslimiet).",
-                    "De vluchteling mag hetzelfde voertuigtype niet onmiddellijk achter elkaar blijven gebruiken."
-                ]
-            ),
-            RuleSection(
                 id: "vangst",
                 systemImage: "hand.raised.fill",
-                title: "5. Vangst & Verificatie",
+                title: "4. Vangst & Verificatie",
                 summary: settings.isTagOnlyCatch
                     ? "Een vangst telt alleen wanneer een jager de vluchteling fysiek aantikt."
                     : "Een vangst telt wanneer een jager de vluchteling aantikt of binnen \(settings.catchRadiusMeters) m staat.",
@@ -88,7 +77,7 @@ public enum RulesCatalog {
             RuleSection(
                 id: "veiligheid",
                 systemImage: "shield.checkered",
-                title: "6. Veiligheid & Fair Play",
+                title: "5. Veiligheid & Fair Play",
                 summary: "Jachtseizoen speel je met gezond verstand en respect voor anderen.",
                 bullets: [
                     "Houd je altijd aan de verkeersregels — niet appen tijdens het rijden.",
@@ -103,7 +92,7 @@ public enum RulesCatalog {
                 RuleSection(
                     id: "evas-opdrachten",
                     systemImage: "theatermasks.fill",
-                    title: "7. Eva's random opdrachten",
+                    title: "6. Eva's random opdrachten",
                     summary: "Bij elke GPS-ping krijgen jullie een keiharde random dierenopdracht!",
                     bullets: [
                         "Bijvoorbeeld: doe een haan, duif, hond of kat na — allemaal HEEL HARD!",

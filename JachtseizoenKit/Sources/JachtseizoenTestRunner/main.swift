@@ -153,7 +153,6 @@ func runLiveServerInteropCheck(urlString: String) async throws {
             headStartSeconds: 0,
             pingIntervalSeconds: 60,
             catchRadiusMeters: 50,
-            maxVehicleMinutes: 20,
             showHuntersToFugitive: false,
             preset: .demoSneltest
         )

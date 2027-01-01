@@ -34,7 +34,6 @@ test('GameStore enforces strict privacy, pings, catch, and timer expiry', () => 
       headStartSeconds: 30,
       pingIntervalSeconds: 60,
       catchRadiusMeters: 50,
-      maxVehicleMinutes: 20,
       showHuntersToFugitive: false,
       preset: 'demoSneltest',
     },
